@@ -35,6 +35,8 @@ public sealed class MainForm : Form
     private readonly List<ToolStripMenuItem> _scaleItems = new();
     private readonly List<ToolStripMenuItem> _deviceItems = new();
     private readonly List<ToolStripMenuItem> _presetItems = new();
+    // 全屏右键菜单：整个生命周期只建一次、只复用不销毁（见 ShowVideoContextMenu 注释）
+    private ContextMenuStrip? _videoCtx;
 
     private AdbDevice? _selectedDevice;
     private bool _connected;
@@ -1969,28 +1971,39 @@ public sealed class MainForm : Form
     /// </summary>
     private void ShowVideoContextMenu(Point clientPt)
     {
+        // 坑：曾经每次新建菜单并在 Closed 里立即 Dispose —— WinForms 的模态菜单过滤器
+        // （ToolStripManager.ModalMenuFilter）在关闭后处理下一个鼠标消息时还会调用
+        // CloseActiveDropDown → SetVisibleCore → CreateHandle，访问已销毁的对象抛
+        // ObjectDisposedException；这个异常发生在消息泵预翻译阶段，Application.ThreadException
+        // 兜不住，进程直接被杀（2026-12-29 22:12/22:28 两次闪退，事件日志 APPCRASH 0xe0434352）。
+        // 修法：整个窗体生命周期只建一个实例，每次打开只重建 Items，永不 Dispose。
+        if (_videoCtx != null && _videoCtx.Visible) return;   // 已弹着就不重复弹
         RefreshDevicesMenuAsync();    // 让「连接 → 换一台设备」拿到最新列表
-        var ctx = new ContextMenuStrip
+        if (_videoCtx == null)
         {
-            Renderer = new ToolStripDarkRenderer(),
-            BackColor = Theme.PanelBack,
-            ForeColor = Theme.Text,
-            Font = Theme.UiFont,
-            ShowCheckMargin = true,
-            ShowImageMargin = false,
-        };
+            _videoCtx = new ContextMenuStrip
+            {
+                Renderer = new ToolStripDarkRenderer(),
+                BackColor = Theme.PanelBack,
+                ForeColor = Theme.Text,
+                Font = Theme.UiFont,
+                ShowCheckMargin = true,
+                ShowImageMargin = false,
+            };
+            _videoCtx.Closed += (_, _) =>
+            {
+                Logger.D("全屏右键菜单已关闭");
+                if (!IsDisposed) _video.Focus();   // 焦点还给画面，键盘注入才不会断
+            };
+        }
+        var ctx = _videoCtx;
+        ctx.Items.Clear();
         foreach (ToolStripItem it in _menu.Items)
         {
             // 注意用 Available 而不是 Visible：全屏时主菜单条本身是隐藏的（浮层收起），
             // 隐藏的 MenuStrip 里所有项的 Visible 都是 false，用 Visible 过滤会一个都拷不到。
             if (it is ToolStripMenuItem mi && mi.Available) ctx.Items.Add(CloneMenuItem(mi));
         }
-        ctx.Closed += (_, _) =>
-        {
-            Logger.D("全屏右键菜单已关闭");
-            ctx.Dispose();
-            if (!IsDisposed) _video.Focus();   // 焦点还给画面，键盘注入才不会断
-        };
         ctx.Show(_video, clientPt);
         Logger.D($"全屏右键菜单已弹出 items={ctx.Items.Count} visible={ctx.Visible}");
     }
@@ -2110,6 +2123,7 @@ public sealed class MainForm : Form
     {
         try { SaveSettings(); } catch { }
         try { _uiTimer.Stop(); _session.Dispose(); } catch { }
+        try { _videoCtx?.Dispose(); _videoCtx = null; } catch { }
         base.OnFormClosing(e);
     }
 }

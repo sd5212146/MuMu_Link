@@ -18,13 +18,15 @@ internal static class Program
         Application.ThreadException += (_, e) => LogFatal(e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogFatal(e.ExceptionObject as Exception);
 
-        // 让窗口拿到最高精度定时器（1ms），否则 Sleep/等待会按 15.6ms 对齐，影响音频与输入节奏
-        Native.TimeBeginPeriod(1);
+        // 让窗口拿到最高精度定时器（1ms），否则 Sleep/等待会按 15.6ms 对齐，影响音频与输入节奏。
+        // 用 try 兜住：曾出现过 EntryPointNotFoundException（winmm 入口点解析失败）
+        // 让程序在启动瞬间无窗口退出（2026-12-29 11:32 事件日志 .NET Runtime 1026）。
+        try { Native.TimeBeginPeriod(1); } catch { }
 
         try { Application.Run(new MainForm(args)); }
         catch (Exception e) { LogFatal(e); throw; }
 
-        Native.TimeEndPeriod(1);
+        try { Native.TimeEndPeriod(1); } catch { }
     }
 
     private static void LogFatal(Exception? e)
