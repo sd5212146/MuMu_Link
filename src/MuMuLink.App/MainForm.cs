@@ -68,6 +68,8 @@ public sealed class MainForm : Form
         _session = new LinkSession(_adb, _cfg.ServerJarPath) { DecoderBackend = _cfg.DecoderBackend };
         _session.Disconnected += OnDisconnected;
         _session.Client.SessionResized += OnSessionResized;
+        // 窗口失焦时松开键盘手柄键，避免切出去后虚拟手柄卡键
+        Deactivate += (_, _) => _session.ReleaseGamepadKeys();
 
         BuildUi();
         ApplyProfileToControls(_cfg.Current);
@@ -429,6 +431,10 @@ public sealed class MainForm : Form
         disp.ToolTipText = Lang.T("色彩范围、铺满方式、垂直同步、亮度、清晰度",
             "Color range, scaling, V-Sync, brightness, sharpness");
         adv.DropDownItems.Add(disp);
+        var res = Item(Lang.T("掌机输出分辨率…", "Device output resolution…"), (_, _) => ShowDeviceResolutionDialog());
+        res.ToolTipText = Lang.T("改掌机自己的显示分辨率：调高更清晰、调低更流畅，可一键恢复原始",
+            "Change the device's own screen resolution: higher = sharper, lower = faster, restorable");
+        adv.DropDownItems.Add(res);
         adv.DropDownItems.Add(new ToolStripSeparator());
 
         _miFullscreen = Item(Lang.T("全屏", "Fullscreen"), (_, _) => ToggleFullscreen());
@@ -586,12 +592,16 @@ public sealed class MainForm : Form
             Lang.T(
             "鼠标：左键按下拖动 = 手指点击/滑动；滚轮 = 滚动\n" +
             "键盘：先点一下画面再按，方向键、字母、数字、Enter、Esc 都会传到掌机\n" +
+            "按键设置：关于 → 高级设置 → 按键设置…，可把电脑键盘当手柄用（支持 Xbox 和 Switch 布局）\n" +
+            "掌机分辨率：画面 → 高级设置 → 掌机输出分辨率…，可调高更清晰或调低更流畅，能一键恢复原始\n" +
             "设备按键：菜单最右边的 返回 / 主页 / 多任务（F1 = 返回，F2 = 主页）\n" +
             "全屏：F11 或双击画面进入；全屏时 Esc 退出，右键弹出菜单，鼠标推到屏幕最上方也会浮出菜单（移开 3 秒自动收起）\n" +
             "其他：F3 掌机熄屏，F5 有线连接\n\n" +
             "不知道选什么就点「画面 → 一键设置 → 均衡」。",
             "Mouse: hold left button and drag = tap/swipe; wheel = scroll\n" +
             "Keyboard: click the picture first, then arrow keys, letters, digits, Enter, Esc are sent to the device\n" +
+            "Key mapping: About → Advanced → Key mapping… lets the PC keyboard act as a gamepad (Xbox and Switch layouts)\n" +
+            "Device resolution: Picture → Advanced → Device output resolution… (higher = sharper, lower = faster, restorable)\n" +
             "Device keys: Back / Home / Recents at the right of the menu bar (F1 = Back, F2 = Home)\n" +
             "Fullscreen: F11 or double-click to enter; in fullscreen press Esc to exit, right-click for the menu, or move the mouse to the top edge to reveal it (hides after 3s)\n" +
             "Other: F3 device screen off, F5 connect via USB\n\n" +
@@ -601,6 +611,10 @@ public sealed class MainForm : Form
         // 高级设置：整合原先「高级」菜单和诊断类功能，普通用户不用碰
         var adv = new ToolStripMenuItem(Lang.T("高级设置", "Advanced")) { ForeColor = Theme.Text };
         adv.DropDownItems.Add(Item(Lang.T("操作设置…", "Controls…"), (_, _) => OpenSettingsDialog("操作")));
+        var keyMap = Item(Lang.T("按键设置…", "Key mapping…"), (_, _) => ShowKeySettingsDialog());
+        keyMap.ToolTipText = Lang.T("把电脑键盘当手柄用：给每个手柄键绑一个键盘按键，支持 Xbox 和 Switch 两种布局",
+            "Use the PC keyboard as a gamepad: bind a key to each button, with Xbox or Switch layout");
+        adv.DropDownItems.Add(keyMap);
         adv.DropDownItems.Add(Item(Lang.T("掌机行为…", "Device behavior…"), (_, _) => OpenSettingsDialog("设备")));
         adv.DropDownItems.Add(new ToolStripSeparator());
 
@@ -855,7 +869,49 @@ public sealed class MainForm : Form
     {
         ApplyRenderSettings();
         ApplyAudioSettings();
+        ApplyGamepadSettings();
+    }
+
+    /// <summary>把 PC 手柄直通和键盘当手柄（含布局与键位表）同步到当前会话；没连接时只记设置。</summary>
+    private void ApplyGamepadSettings()
+    {
         _session.EnableGamepad(_cfg.Current.GamepadEnabled);
+        _session.SetKeyGamepad(_cfg.KeyGamepadEnabled, _cfg.GamepadLayout, KeyGamepadConfig.Resolve(_cfg));
+    }
+
+    private void ShowKeySettingsDialog()
+    {
+        _session.ReleaseGamepadKeys();
+        using var dlg = new KeyGamepadDialog(_cfg, () =>
+        {
+            _cfg.Save();
+            _session.ReleaseGamepadKeys();
+            ApplyGamepadSettings();
+        });
+        dlg.ShowDialog(this);
+        _session.ReleaseGamepadKeys();
+        _video.Focus();
+    }
+
+    private void ShowDeviceResolutionDialog()
+    {
+        string? serial = _selectedDevice?.Serial;
+        if (string.IsNullOrEmpty(serial)) serial = _session.Client.Serial;
+        if (string.IsNullOrEmpty(serial))
+        {
+            try { serial = _adb.ListDevices().FirstOrDefault(d => d.State == "device")?.Serial; } catch { }
+        }
+        if (string.IsNullOrEmpty(serial))
+        {
+            Notice.Show(this,
+                Lang.T("改分辨率改的是掌机本身，得先连上掌机。\n\n插好数据线，点「连接 → 有线连接」上来后再试。",
+                       "Resolution is a device setting, so the device must be connected first.\n\nPlug in the USB cable, then use Connect → USB to connect."),
+                Lang.T("掌机输出分辨率", "Device output resolution"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dlg = new DeviceResolutionDialog(_adb, _cfg, serial);
+        dlg.ShowDialog(this);
+        _video.Focus();
     }
 
     private void ApplyRenderSettings()
@@ -2029,6 +2085,9 @@ public sealed class MainForm : Form
         if (e.KeyCode == Keys.F3) { _session.SetScreenPower(_screenOn = !_screenOn); return; }
         if (!_connected) return;
 
+        // 键盘当手柄：绑定了手柄键的按键只发给虚拟手柄，不再当安卓按键发
+        if (_session.HandleKeyGamepad((int)e.KeyCode, true)) { e.Handled = true; e.SuppressKeyPress = true; return; }
+
         int code = MapKey(e.KeyCode);
         if (code > 0) { _session.SendKey(ControlMsg.ActionDown, code); e.Handled = true; }
     }
@@ -2036,6 +2095,7 @@ public sealed class MainForm : Form
     private void OnVideoKeyUp(object? sender, KeyEventArgs e)
     {
         if (!_connected) return;
+        if (_session.HandleKeyGamepad((int)e.KeyCode, false)) { e.Handled = true; return; }
         int code = MapKey(e.KeyCode);
         if (code > 0) { _session.SendKey(ControlMsg.ActionUp, code); e.Handled = true; }
     }

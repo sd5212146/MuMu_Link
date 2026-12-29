@@ -133,6 +133,16 @@ public sealed class LinkSession : IDisposable
     private GamepadPoller? _gamepad;
     private UhidGamepad? _uhidGamepad;
     private bool _gamepadCreated;
+    // 虚拟手柄合并状态：PC 手柄（轮询线程）+ 键盘映射（UI 线程）共用一个虚拟设备
+    private readonly object _gpLock = new();
+    private bool _pcGamepadOn;
+    private bool _keyGamepadOn;
+    private GamepadState _pcState;
+    private GamepadState _lastSentState;
+    private bool _hasSentState;
+    private string _padLayout = KeyGamepadMap.LayoutXbox;
+    private readonly Dictionary<int, string> _keyMap = new();   // Windows 虚拟键码 -> 逻辑键名
+    private readonly HashSet<string> _keyHeld = new();           // 当前按下的逻辑键名
     private long _deviceClockOffsetMs;   // 设备时钟 -> 本机 Stopwatch 的偏移
     private bool _clockSynced;
     private int _renderW, _renderH;
@@ -171,6 +181,15 @@ public sealed class LinkSession : IDisposable
     {
         Options = options;
         RenderTarget = hwnd;
+
+        // 新会话是新的设备端服务，之前的虚拟手柄已不存在，需要重新创建
+        lock (_gpLock)
+        {
+            _gamepadCreated = false;
+            _hasSentState = false;
+            _keyHeld.Clear();
+            _pcState = default;
+        }
 
         // 交换链必须按窗口当前真实尺寸建立：用固定小尺寸建、之后再不 Resize 的话，
         // DXGI 会把小块后台缓冲拉伸填满窗口，画面既变形又显示不全。
@@ -433,54 +452,209 @@ public sealed class LinkSession : IDisposable
         lock (_ctlSync) { Client.SendControl(ControlMsg.SetDisplayPower(_ctlBuf, on)); }
     }
 
-    /// <summary>启用/停用 PC 手柄 -> 安卓虚拟手柄。</summary>
+    /// <summary>启用/停用 PC 手柄 -> 安卓虚拟手柄（与键盘当手柄合并到同一个虚拟设备）。</summary>
     public void EnableGamepad(bool enable, int userIndex = 0)
     {
-        if (enable && _gamepad == null)
+        lock (_gpLock)
         {
-            _uhidGamepad = new UhidGamepad(3);
-            _gamepad = new GamepadPoller(userIndex);
-            _gamepad.StateChanged += OnGamepadState;
-            Logger.I("已开启 PC 手柄直通（虚拟 Xbox360 手柄）");
-        }
-        else if (!enable && _gamepad != null)
-        {
-            _gamepad.StateChanged -= OnGamepadState;
-            _gamepad.Dispose();
-            _gamepad = null;
-            if (_gamepadCreated && Client.IsRunning)
+            if (enable)
             {
-                lock (_ctlSync)
+                if (_gamepad == null)
                 {
-                    _uhidGamepad?.BuildDestroy(_ctlBuf);
-                    Client.SendControl(_ctlBuf[..3]);
+                    _uhidGamepad ??= new UhidGamepad(3);
+                    _gamepad = new GamepadPoller(userIndex);
+                    _gamepad.StateChanged += OnGamepadState;
+                    Logger.I("已开启 PC 手柄直通（虚拟 Xbox360 手柄）");
                 }
-                _gamepadCreated = false;
+                _pcGamepadOn = true;
             }
+            else
+            {
+                if (_gamepad != null)
+                {
+                    _gamepad.StateChanged -= OnGamepadState;
+                    _gamepad.Dispose();
+                    _gamepad = null;
+                }
+                _pcGamepadOn = false;
+                _pcState = default;
+            }
+            EnsureAndSendLocked(force: true);
+        }
+    }
+
+    /// <summary>
+    /// 键盘当手柄：开关、布局（xbox / switch）和键位表（逻辑键名 -> Windows 虚拟键码）。
+    /// 与 PC 手柄共用同一个 UHID 虚拟手柄，状态按位合并。
+    /// </summary>
+    public void SetKeyGamepad(bool enable, string layout, IReadOnlyDictionary<string, int>? map)
+    {
+        lock (_gpLock)
+        {
+            _keyGamepadOn = enable;
+            _padLayout = string.Equals(layout, KeyGamepadMap.LayoutSwitch, StringComparison.OrdinalIgnoreCase)
+                ? KeyGamepadMap.LayoutSwitch : KeyGamepadMap.LayoutXbox;
+            _keyMap.Clear();
+            if (map != null)
+                foreach (var kv in map) _keyMap[kv.Value] = kv.Key;
+            if (!enable) _keyHeld.Clear();
+            if (enable && _uhidGamepad == null) _uhidGamepad = new UhidGamepad(3);
+            EnsureAndSendLocked(force: true);
+        }
+    }
+
+    /// <summary>
+    /// 键盘当手柄：按下/抬起一个键。已开启且该键绑定了手柄键时返回 true
+    /// （调用方不要再把它当安卓按键发）；否则返回 false 走原来的键盘映射。
+    /// </summary>
+    public bool HandleKeyGamepad(int vk, bool down)
+    {
+        lock (_gpLock)
+        {
+            if (!_keyGamepadOn) return false;
+            if (!_keyMap.TryGetValue(vk, out var name)) return false;
+            bool changed = down ? _keyHeld.Add(name) : _keyHeld.Remove(name);
+            if (changed) EnsureAndSendLocked(force: false);
+            return true;
+        }
+    }
+
+    /// <summary>松开所有键盘手柄键（窗口失焦、弹窗时调用），避免卡键。</summary>
+    public void ReleaseGamepadKeys()
+    {
+        lock (_gpLock)
+        {
+            if (_keyHeld.Count == 0) return;
+            _keyHeld.Clear();
+            EnsureAndSendLocked(force: false);
         }
     }
 
     private void OnGamepadState(GamepadState st)
     {
+        lock (_gpLock)
+        {
+            if (!_pcGamepadOn) return;
+            _pcState = st;
+            EnsureAndSendLocked(force: false);
+        }
+    }
+
+    /// <summary>没有可用的手柄来源就销毁虚拟手柄；有来源就确保已创建并按需发一帧状态。</summary>
+    private void EnsureAndSendLocked(bool force)
+    {
         var gp = _uhidGamepad;
         if (gp == null || !Client.IsRunning) return;
 
-        Span<byte> buf = stackalloc byte[64];
+        if (!_pcGamepadOn && !_keyGamepadOn)
+        {
+            if (_gamepadCreated)
+            {
+                Span<byte> d = stackalloc byte[8];
+                gp.BuildDestroy(d);
+                Client.SendControl(d[..3]);
+                _gamepadCreated = false;
+                _hasSentState = false;
+            }
+            return;
+        }
+
+        // UhidCreate 报文 = 头 + 设备名 + 79 字节报告描述符，约 110 字节，别再用 64 装不下
+        Span<byte> buf = stackalloc byte[256];
         int len;
         if (!_gamepadCreated)
         {
             gp.BuildCreate(buf, out len);
             Client.SendControl(buf[..len]);
             _gamepadCreated = true;
+            _hasSentState = false;
+            force = true;
         }
 
+        var st = BuildMergedStateLocked();
+        if (!force && _hasSentState && st.SameAs(_lastSentState)) return;
         gp.BuildReport(buf, st, out len);
         Client.SendControl(buf[..len]);
+        _lastSentState = st;
+        _hasSentState = true;
+    }
+
+    /// <summary>把 PC 手柄状态和键盘映射按键合并成一份虚拟手柄状态。</summary>
+    private GamepadState BuildMergedStateLocked()
+    {
+        var st = _pcGamepadOn ? _pcState : default;
+        if (!_keyGamepadOn || _keyHeld.Count == 0) return st;
+
+        bool sw = _padLayout == KeyGamepadMap.LayoutSwitch;
+        ushort bitA = sw ? UhidGamepad.East : UhidGamepad.South;
+        ushort bitB = sw ? UhidGamepad.South : UhidGamepad.East;
+        ushort bitX = sw ? UhidGamepad.North : UhidGamepad.West;
+        ushort bitY = sw ? UhidGamepad.West : UhidGamepad.North;
+
+        ushort bits = 0;
+        bool up = false, down = false, left = false, right = false;
+        foreach (var name in _keyHeld)
+        {
+            switch (name)
+            {
+                case "A": bits |= bitA; break;
+                case "B": bits |= bitB; break;
+                case "X": bits |= bitX; break;
+                case "Y": bits |= bitY; break;
+                case "LB": bits |= UhidGamepad.LeftShoulder; break;
+                case "RB": bits |= UhidGamepad.RightShoulder; break;
+                case "LT": st.LeftTrigger = 1f; break;
+                case "RT": st.RightTrigger = 1f; break;
+                case "Back": bits |= UhidGamepad.Back; break;
+                case "Start": bits |= UhidGamepad.Start; break;
+                case "L3": bits |= UhidGamepad.LeftStick; break;
+                case "R3": bits |= UhidGamepad.RightStick; break;
+                case "Guide": bits |= UhidGamepad.Guide; break;
+                case "DpadUp": up = true; break;
+                case "DpadDown": down = true; break;
+                case "DpadLeft": left = true; break;
+                case "DpadRight": right = true; break;
+            }
+        }
+        st.Buttons |= bits;
+
+        // hat 取值：1=N 2=NE 3=E 4=SE 5=S 6=SW 7=W 8=NW 0=居中
+        int hat = 0;
+        if (up && right) hat = 2;
+        else if (up && left) hat = 8;
+        else if (down && right) hat = 4;
+        else if (down && left) hat = 6;
+        else if (up) hat = 1;
+        else if (right) hat = 3;
+        else if (down) hat = 5;
+        else if (left) hat = 7;
+        if (hat != 0) st.DpadHat = hat;
+        return st;
     }
 
     public void Stop()
     {
-        EnableGamepad(false);
+        lock (_gpLock)
+        {
+            if (_gamepad != null)
+            {
+                _gamepad.StateChanged -= OnGamepadState;
+                _gamepad.Dispose();
+                _gamepad = null;
+            }
+            _pcGamepadOn = false;
+            _keyGamepadOn = false;
+            _keyHeld.Clear();
+            _pcState = default;
+            if (_gamepadCreated && Client.IsRunning && _uhidGamepad != null)
+            {
+                Span<byte> d = stackalloc byte[8];
+                _uhidGamepad.BuildDestroy(d);
+                Client.SendControl(d[..3]);
+            }
+            _gamepadCreated = false;
+            _hasSentState = false;
+        }
         Audio.Stop();
         _audioStarted = 0;
         Client.Stop();

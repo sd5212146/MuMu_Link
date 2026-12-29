@@ -42,6 +42,8 @@ public sealed class VideoPanel : Panel
         DoubleBuffered = false;
         BackColor = System.Drawing.Color.Black;
         TabStop = true;
+        // 关掉输入法：画面区只收原始键码（否则开着中文输入法时按 J 会被拦成 ProcessKey，键盘当手柄/键盘传掌机都失效）
+        ImeMode = ImeMode.Disable;
         _busyTimer.Tick += (_, _) =>
         {
             if (Busy) Invalidate();

@@ -136,6 +136,20 @@ public sealed class AppConfig
     /// <summary>界面语言："zh"（中文）或 "en"（English）。在「关于 → 语言」切换。</summary>
     public string Language { get; set; } = "zh";
 
+    // 键盘当手柄（关于 → 高级设置 → 按键设置）
+    /// <summary>是否把电脑键盘当手柄用。</summary>
+    public bool KeyGamepadEnabled { get; set; }
+    /// <summary>手柄键位布局："xbox"（A 在下）或 "switch"（A 在右、B 在下）。</summary>
+    public string GamepadLayout { get; set; } = "xbox";
+    /// <summary>键盘当手柄的键位表：手柄键名 -> 电脑按键名（Keys 枚举名）；值为空串表示该键未绑定。</summary>
+    public Dictionary<string, string> KeyGamepadMap { get; set; } = new();
+
+    // 掌机输出分辨率：首次改分辨率前记下掌机出厂密度覆盖值，用于「恢复原始」
+    /// <summary>记录基线密度覆盖值的设备序列号。</summary>
+    public string? ResBaseSerial { get; set; }
+    /// <summary>掌机出厂时的密度覆盖值（wm density 的 Override density），0 表示出厂没有覆盖。</summary>
+    public int ResBaseDensityOverride { get; set; }
+
     [JsonIgnore]
     public static string FilePath { get; } = Path.Combine(AppPaths.DataDir, "config.json");
 
