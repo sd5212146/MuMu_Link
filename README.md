@@ -8,7 +8,7 @@
 
 </div>
 
-> **直接下载即用（傻瓜包）**：[Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 里的 `MuMuLink-v0.1.0-win-x64.zip`，解压后双击 `MuMuLink.exe` 即可，不用装 .NET、不用装 adb。
+> **直接下载即用（傻瓜包）**：[Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 里的 `MuMuLink-v0.1.2-win-x64.zip`，解压后双击 `MuMuLink.exe` 即可，不用装 .NET、不用装 adb。
 >
 > **图文操作指南**：[`docs/guide.html`](docs/guide.html) —— 双击即可离线打开的单页指南（三步上手 / 界面认识 / 参数怎么选 / 常见问题排查 / 可打印）。
 >
@@ -53,7 +53,7 @@
 
 ## 下载即用（傻瓜包）
 
-1. 打开 [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 下载 `MuMuLink-v0.1.0-win-x64.zip`（约 69 MB），整个解压到任意文件夹（例如 `D:\MuMuLink\`）
+1. 打开 [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 下载 `MuMuLink-v0.1.2-win-x64.zip`（约 69 MB），整个解压到任意文件夹（例如 `D:\MuMuLink\`）
 2. 掌机：打开「开发者选项 → USB 调试」，用数据线连电脑，在掌机弹窗里点「允许」
 3. 双击 `MuMuLink.exe` → 顶部菜单「连接 → 有线连接」
 

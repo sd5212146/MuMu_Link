@@ -382,6 +382,44 @@ internal sealed class DeviceResolutionDialog : Form
             && !text.Contains("Unknown command", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 让新分辨率的画面真正铺满整屏：AYANEO 桌面（com.ayaneo.home）在 wm size/density 变化后
+    /// 不会按新尺寸重画，掌机自己的屏幕上只剩左上角一小块有画面（实测系统设置等其它应用显示正常，
+    /// 灭屏/亮屏、旋转、重启 SurfaceFlinger 都没用，只有结束桌面进程让它重新起来才恢复，不用重启整机）。
+    /// 做法：解析默认桌面包名 → 结束桌面进程 → 若前台正是桌面，按 Home 键让它按新分辨率重新拉起。
+    /// </summary>
+    private async Task RefreshDisplayLayoutAsync()
+    {
+        var res = await Task.Run(() => _adb.Shell(_serial,
+            "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME", 6000));
+        string pkg = "";
+        foreach (var raw in res.StdOut.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("priority=", StringComparison.Ordinal)) continue;
+            int slash = line.IndexOf('/');
+            if (slash > 0) { pkg = line[..slash]; break; }
+        }
+        if (pkg.Length == 0) pkg = "com.ayaneo.home";   // 解析失败时按这台机器的桌面兜底
+
+        var focus = await Task.Run(() => _adb.Shell(_serial, "dumpsys window | grep mCurrentFocus", 6000));
+        bool homeInFront = focus.StdOut.Contains(pkg, StringComparison.Ordinal);
+        await Task.Run(() => _adb.Shell(_serial, $"am force-stop {pkg}", 6000));
+
+        // 前台不是桌面（比如在玩游戏）就别抢焦点，只把桌面进程重启掉，等下次回桌面就是好的
+        if (!homeInFront) return;
+
+        await Task.Delay(400);
+        await Task.Run(() => _adb.Shell(_serial, "input keyevent 3", 6000));   // HOME：重新拉起桌面
+        for (int i = 0; i < 10; i++)
+        {
+            await Task.Delay(400);
+            var f = await Task.Run(() => _adb.Shell(_serial, "dumpsys window | grep mCurrentFocus", 5000));
+            if (f.StdOut.Contains(pkg, StringComparison.Ordinal)) break;
+        }
+        await Task.Delay(400);
+    }
+
     private async Task OnApplyAsync()
     {
         if (_busy || !_hasState) return;
@@ -439,7 +477,9 @@ internal sealed class DeviceResolutionDialog : Form
         }
 
         Logger.I($"掌机分辨率已改为 {targetW}x{targetH}，密度 {density}");
-        await Task.Delay(700);   // 给系统一点时间重组显示，再读回当前值
+        await Task.Delay(400);
+        await RefreshDisplayLayoutAsync();
+        await Task.Delay(300);   // 给系统一点时间重组显示，再读回当前值
         await ReloadAsync(first: false);
         SetStatus(Lang.F("已设为 {0}×{1}。", "Set to {0}×{1}.", targetW, targetH));
     }
@@ -483,7 +523,9 @@ internal sealed class DeviceResolutionDialog : Form
         }
 
         Logger.I($"掌机分辨率已恢复原始 {_physW}x{_physH}");
-        await Task.Delay(700);
+        await Task.Delay(400);
+        await RefreshDisplayLayoutAsync();
+        await Task.Delay(300);
         await ReloadAsync(first: false);
         SetStatus(Lang.F("已恢复原始分辨率 {0}×{1}。", "Restored the native resolution {0}×{1}.", _physW, _physH));
     }
