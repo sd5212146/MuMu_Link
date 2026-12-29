@@ -22,6 +22,16 @@ public sealed record AdbService(string Label, string Host, int Port)
 }
 
 /// <summary>
+/// 设备上的一块屏幕（来自 dumpsys display 的 mBaseDisplayInfo）。折叠屏/翻盖机有内外两块内建屏，
+/// 合盖时内屏 state=OFF、外屏 state=ON；也带 scrcpy 自己建的 VIRTUAL 屏（必须排除）。
+/// </summary>
+public sealed record DeviceDisplay(int Id, string Name, int Width, int Height, bool IsOn, bool IsInternal, bool IsVirtual)
+{
+    public bool Usable => IsInternal && !IsVirtual;
+    public override string ToString() => $"#{Id} {Name} {Width}x{Height} {(IsOn ? "ON" : "OFF")} {(IsVirtual ? "VIRTUAL" : "")}".Trim();
+}
+
+/// <summary>
 /// adb 客户端封装。所有连接都走我们自带的 adb.exe，避免和系统里其它版本的 adb 抢同一个 server。
 /// </summary>
 public sealed class AdbManager
@@ -226,6 +236,57 @@ public sealed class AdbManager
 
     public AdbResult Shell(string serial, string command, int timeoutMs = 15000)
         => Run($"-s {Quote(serial)} shell {command}", timeoutMs);
+
+    /// <summary>
+    /// 列出设备上的屏幕（displayId、尺寸、是否亮着）。只取 dumpsys display 里每块屏的 mBaseDisplayInfo 那一行，
+    /// 数据量很小（3~5 行），可安全地用于 1~2 秒一次的翻盖/亮屏轮询。
+    /// 解析失败返回空表，调用方兜底 display 0。
+    /// </summary>
+    public List<DeviceDisplay> ListDisplays(string? serial)
+    {
+        var list = new List<DeviceDisplay>();
+        var r = Shell(serial, "dumpsys display | grep mBaseDisplayInfo", 4000);
+        if (!r.Ok) return list;
+
+        foreach (var raw in r.StdOut.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (!line.StartsWith("mBaseDisplayInfo=DisplayInfo{")) continue;
+            var mId = System.Text.RegularExpressions.Regex.Match(line, @"displayId (\d+)");
+            var mSize = System.Text.RegularExpressions.Regex.Match(line, @"real (\d+) x (\d+)");
+            var mState = System.Text.RegularExpressions.Regex.Match(line, @"\bstate (ON|OFF|UNKNOWN|DOZE|DOZE_SUSPEND)");
+            var mType = System.Text.RegularExpressions.Regex.Match(line, @"\btype ([A-Z_]+)");
+            var mName = System.Text.RegularExpressions.Regex.Match(line, "^mBaseDisplayInfo=DisplayInfo\\{\"([^\"]*)\"");
+            if (!mId.Success || !mSize.Success) continue;
+
+            string type = mType.Success ? mType.Groups[1].Value : "";
+            bool isVirtual = type == "VIRTUAL";
+            bool isInternal = type == "INTERNAL";
+            bool isOn = mState.Success && (mState.Groups[1].Value == "ON" || mState.Groups[1].Value == "DOZE");
+            int id = int.Parse(mId.Groups[1].Value);
+            if (list.Any(d => d.Id == id)) continue;
+            list.Add(new DeviceDisplay(id, mName.Success ? mName.Groups[1].Value : $"display {id}",
+                int.Parse(mSize.Groups[1].Value), int.Parse(mSize.Groups[2].Value), isOn, isInternal, isVirtual));
+        }
+        list.Sort((a, b) => a.Id.CompareTo(b.Id));
+        return list;
+    }
+
+    /// <summary>
+    /// 当前应该投的屏幕 id：优先“亮着的内建屏”，多块亮着时取 id 最小的（展开态内屏 0 优先）；
+    /// 解析不到就返回 0（默认屏）。
+    /// </summary>
+    public int ActiveDisplayId(string? serial)
+    {
+        var list = ListDisplays(serial);
+        var usable = list.Where(d => d.Usable).ToList();
+        var on = usable.Where(d => d.IsOn).OrderBy(d => d.Id).FirstOrDefault();
+        if (on != null) return on.Id;
+        return usable.OrderBy(d => d.Id).FirstOrDefault()?.Id ?? 0;
+    }
+
+    /// <summary>设备是否有多块内建屏（折叠屏/翻盖机）——只有这类设备才值得开亮屏轮询。</summary>
+    public bool HasMultipleInternalDisplays(string? serial) => ListDisplays(serial).Count(d => d.Usable) > 1;
 
     /// <summary>
     /// 启动设备端服务进程（阻塞式 adb shell，进程活着代表服务活着）。

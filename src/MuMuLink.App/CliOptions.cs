@@ -14,6 +14,8 @@ public sealed class CliOptions
     public string? DecoderBackend { get; private set; }
     public string? Device { get; private set; }
     public string? Profile { get; private set; }
+    /// <summary>投屏屏幕覆盖：auto（跟着亮屏走）或固定 display id（"0" 主屏 / "1" 副屏）；只本次生效，不落盘。</summary>
+    public string? ScreenTarget { get; private set; }
     public int SelfTestSeconds { get; private set; } = 20;
 
     public static CliOptions Parse(string[] args)
@@ -38,6 +40,7 @@ public sealed class CliOptions
                 case "decoder": o.DecoderBackend = val; break;
                 case "device": o.Device = val; o.AutoConnect = true; break;
                 case "profile": o.Profile = val; break;
+                case "screen": case "display": if (val.Length > 0) o.ScreenTarget = val; break;
                 case "seconds": if (int.TryParse(val, out int s)) o.SelfTestSeconds = Math.Clamp(s, 5, 600); break;
             }
         }

@@ -121,6 +121,8 @@ public sealed class AppConfig
     public int HudCorner { get; set; } = 0;
     /// <summary>横竖屏切换时自动把窗口宽度调成与画面同比例。</summary>
     public bool AutoFitWindow { get; set; } = true;
+    /// <summary>投屏哪块屏幕："auto"=跟着亮屏的那块走（折叠屏合盖投外屏、展开投内屏）；也可固定写 display id（"0" 主屏 / "1" 副屏）。</summary>
+    public string ScreenTarget { get; set; } = "auto";
     public bool FullscreenOnConnect { get; set; }
     public string? LastDeviceSerial { get; set; }
     /// <summary>WiFi 连接上次填的地址，IP 和端口分开存（混在一个框里小白会写成 1.2.3.4:5555 然后填错位置）。</summary>

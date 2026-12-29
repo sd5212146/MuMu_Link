@@ -29,6 +29,7 @@ public sealed class MainForm : Form
                               _miAutoReconnect = null!, _hudPosItems = null!, _miAudio = null!,
                               _miWireless = null!, _miDisconnect = null!;
     private readonly List<ToolStripMenuItem> _sharpItems = new();
+    private readonly List<ToolStripMenuItem> _screenItems = new();
     // 菜单条右侧的安卓三大金刚键
     private ToolStripButton _btnBack = null!, _btnHome = null!, _btnRecents = null!;
     private readonly Dictionary<ToolStripButton, string> _navGlyphs = new();
@@ -51,6 +52,7 @@ public sealed class MainForm : Form
     public MainForm(string[] args)
     {
         _cli = CliOptions.Parse(args);
+        _screenCliOverride = _cli.ScreenTarget;
         _cfg = AppConfig.Load();
         Lang.Set(_cfg.Language);
         if (_cli.DebugLog) Logger.MinLevel = Logger.Level.Debug;
@@ -437,6 +439,35 @@ public sealed class MainForm : Form
         res.ToolTipText = Lang.T("改掌机自己的显示分辨率：调高更清晰、调低更流畅，可一键恢复原始",
             "Change the device's own screen resolution: higher = sharper, lower = faster, restorable");
         adv.DropDownItems.Add(res);
+
+        // 投屏屏幕：折叠屏/翻盖机合盖时内屏是熄的，得改投亮着的外屏，否则看到的画面是死的、点不动
+        var scr = new ToolStripMenuItem(Lang.T("投屏屏幕", "Mirrored screen")) { ForeColor = Theme.Text };
+        scr.ToolTipText = Lang.T("折叠机合盖时自动投外屏、展开时投内屏，也可以指定固定一块",
+            "On foldables switch automatically between cover and main screen, or pin one");
+        (string Zh, string En, string Val, string TipZh, string TipEn)[] screens =
+        {
+            ("自动（哪块屏亮就投哪块）", "Auto (follow the lit screen)", "auto",
+             "折叠机合盖时自动投外屏，展开时自动投内屏（推荐）",
+             "Foldables: cover screen when closed, main screen when opened (recommended)"),
+            ("主屏幕（内屏）", "Main screen", "0",
+             "固定投主屏幕（大屏）", "Always mirror the main (large) screen"),
+            ("外屏（小屏）", "Cover screen", "1",
+             "固定投外屏/副屏（小屏）", "Always mirror the cover (small) screen"),
+        };
+        foreach (var s in screens)
+        {
+            var it = new ToolStripMenuItem(Lang.T(s.Zh, s.En))
+            {
+                CheckOnClick = false,
+                ForeColor = Theme.Text,
+                Tag = s.Val,
+                ToolTipText = Lang.T(s.TipZh, s.TipEn),
+            };
+            it.Click += async (_, _) => await SetScreenTargetAsync(s.Val);
+            _screenItems.Add(it);
+            scr.DropDownItems.Add(it);
+        }
+        adv.DropDownItems.Add(scr);
         adv.DropDownItems.Add(new ToolStripSeparator());
 
         _miFullscreen = Item(Lang.T("全屏", "Fullscreen"), (_, _) => ToggleFullscreen());
@@ -596,6 +627,7 @@ public sealed class MainForm : Form
             "键盘：先点一下画面再按，方向键、字母、数字、Enter、Esc 都会传到掌机\n" +
             "按键设置：关于 → 高级设置 → 按键设置…，可把电脑键盘当手柄用（支持 Xbox 和 Switch 布局）\n" +
             "掌机分辨率：画面 → 高级设置 → 掌机输出分辨率…，可调高更清晰或调低更流畅，能一键恢复原始\n" +
+            "投屏屏幕：画面 → 高级设置 → 投屏屏幕，折叠机合盖时自动投外屏、展开投内屏，也可固定选一块\n" +
             "设备按键：菜单最右边的 返回 / 主页 / 多任务（F1 = 返回，F2 = 主页）\n" +
             "全屏：F11 或双击画面进入；全屏时 Esc 退出，右键弹出菜单，鼠标推到屏幕最上方也会浮出菜单（移开 3 秒自动收起）\n" +
             "其他：F3 掌机熄屏，F5 有线连接\n\n" +
@@ -604,6 +636,7 @@ public sealed class MainForm : Form
             "Keyboard: click the picture first, then arrow keys, letters, digits, Enter, Esc are sent to the device\n" +
             "Key mapping: About → Advanced → Key mapping… lets the PC keyboard act as a gamepad (Xbox and Switch layouts)\n" +
             "Device resolution: Picture → Advanced → Device output resolution… (higher = sharper, lower = faster, restorable)\n" +
+            "Mirrored screen: Picture → Advanced → Mirrored screen (foldables follow the lit screen, cover or main; or pin one)\n" +
             "Device keys: Back / Home / Recents at the right of the menu bar (F1 = Back, F2 = Home)\n" +
             "Fullscreen: F11 or double-click to enter; in fullscreen press Esc to exit, right-click for the menu, or move the mouse to the top edge to reveal it (hides after 3s)\n" +
             "Other: F3 device screen off, F5 connect via USB\n\n" +
@@ -982,6 +1015,144 @@ public sealed class MainForm : Form
         if (!_connected || SessionAudioMatches) return;
         _miAudio.Checked = _cfg.Current.AudioEnabled;
         await SwitchAudioAsync(_cfg.Current.AudioEnabled);
+    }
+
+    // ---------------- 投屏屏幕（折叠屏 / 翻盖机的内外屏跟随） ----------------
+
+    private bool _switchingScreen;
+    private CancellationTokenSource? _screenWatchCts;
+    /// <summary>本次启动的命令行屏幕覆盖（--screen），用户在菜单里改过就作废。</summary>
+    private string? _screenCliOverride;
+
+    /// <summary>当前生效的投屏屏幕目标："auto" 或固定 display id；命令行 --screen 只本次生效。</summary>
+    private string EffectiveScreenTarget =>
+        string.IsNullOrWhiteSpace(_screenCliOverride) ? _cfg.ScreenTarget : _screenCliOverride!;
+
+    private void UpdateScreenChecks()
+    {
+        string cur = EffectiveScreenTarget;
+        foreach (var it in _screenItems) it.Checked = string.Equals(it.Tag as string, cur, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>根据设置算出会话要用的 display id：固定值要先确认设备上真有这块屏，否则回退到当前亮屏的那块。</summary>
+    private int ResolveDisplayId(string? serial)
+    {
+        string t = EffectiveScreenTarget;
+        if (!string.Equals(t, "auto", StringComparison.OrdinalIgnoreCase) && int.TryParse(t, out int fixedId))
+        {
+            try
+            {
+                var list = _adb.ListDisplays(serial);
+                if (list.Count == 0 || list.Any(d => d.Id == fixedId && d.Usable)) return fixedId;
+                Logger.W($"指定的屏幕 #{fixedId} 在这台设备上不存在，改用当前亮屏的那块");
+            }
+            catch (Exception e) { Logger.W("读屏幕列表失败: " + e.Message); }
+        }
+        try { return _adb.ActiveDisplayId(serial); }
+        catch (Exception e) { Logger.W("探测亮屏失败，退回主屏: " + e.Message); return 0; }
+    }
+
+    private async Task SetScreenTargetAsync(string val)
+    {
+        _screenCliOverride = null;
+        _cfg.ScreenTarget = val;
+        _cfg.Save();
+        UpdateScreenChecks();
+        if (!_connected)
+        {
+            Status(val == "auto"
+                ? Lang.T("投屏屏幕已设为自动（哪块屏亮就投哪块），下次连接生效", "Mirrored screen set to Auto; applies on next connection")
+                : Lang.T("已将投屏屏幕保存，下次连接生效", "Mirrored screen saved; applies on next connection"));
+            return;
+        }
+        string? serial = _session.Client.Serial ?? _selectedDevice?.Serial;
+        int want = await Task.Run(() => ResolveDisplayId(serial));
+        if (_session.Options.DisplayId == want)
+        {
+            Status(want == 0 ? Lang.T("现在投的就是主屏幕", "Already mirroring the main screen")
+                             : Lang.F("现在投的就是副屏幕（display {0}）", "Already mirroring display {0}", want));
+            return;
+        }
+        await SwitchScreenAsync();
+    }
+
+    /// <summary>
+    /// 投哪块屏是设备端服务的启动参数（display_id），中途改不了，只能带着新参数重开会话。
+    /// 和 SwitchAudioAsync 同一套路：断开 → 转圈提示 → 用同一设备重连。
+    /// </summary>
+    private async Task SwitchScreenAsync()
+    {
+        if (_switchingScreen || !_connected) return;
+        _switchingScreen = true;
+        try
+        {
+            Disconnect();
+            BeginBusy(Lang.T("正在切换屏幕…", "Switching screen…"),
+                Lang.T("正在切到另一块屏幕…", "Switching to the other screen…"),
+                Lang.T("需要重新连接一次，画面会闪一下（约 2~4 秒）", "Reconnects once; the picture blinks briefly (about 2-4 seconds)"),
+                new[] { Lang.T("重新启动投屏服务", "Restarting the streaming service"), Lang.T("打开画面", "Opening the video stream") }, 0);
+            await ConnectAsync();
+            if (_connected)
+            {
+                EndBusy();
+                int did = _session.Options.DisplayId;
+                Status(did == 0 ? Lang.T("已切到主屏幕", "Now mirroring the main screen")
+                                : Lang.F("已切到副屏幕（display {0}）", "Now mirroring display {0}", did));
+            }
+            else
+            {
+                EndBusy();
+                ShowIdleHint();
+            }
+        }
+        finally { _switchingScreen = false; }
+    }
+
+    /// <summary>
+    /// 自动跟随亮屏：只有多块内建屏的设备（折叠屏/翻盖机）才开轮询，普通手机零开销。
+    /// 每 1.5 秒查一次哪块内建屏亮着；翻盖瞬间屏幕状态会抖动，隔 0.7 秒再确认一次才切换会话。
+    /// </summary>
+    private void StartScreenWatch(string serial)
+    {
+        StopScreenWatch();
+        if (!string.Equals(EffectiveScreenTarget, "auto", StringComparison.OrdinalIgnoreCase)) return;
+        var cts = new CancellationTokenSource();
+        _screenWatchCts = cts;
+        var ct = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            bool multi = false;
+            try { multi = _adb.HasMultipleInternalDisplays(serial); } catch { }
+            if (!multi) return;
+            Logger.I("检测到多块内建屏幕：已开启「自动跟随亮屏」");
+            while (!ct.IsCancellationRequested)
+            {
+                try { await Task.Delay(1500, ct); } catch { break; }
+                if (!_connected || _switchingScreen) continue;
+                if (!string.Equals(EffectiveScreenTarget, "auto", StringComparison.OrdinalIgnoreCase)) continue;
+                int active;
+                try { active = _adb.ActiveDisplayId(serial); } catch { continue; }
+                int cur = _session.Options.DisplayId;
+                if (active == cur) continue;
+                // 翻盖过程里屏幕状态会短暂抖动，等一拍再确认
+                try { await Task.Delay(700, ct); } catch { break; }
+                if (!_connected || _switchingScreen) continue;
+                if (!string.Equals(EffectiveScreenTarget, "auto", StringComparison.OrdinalIgnoreCase)) continue;
+                int again;
+                try { again = _adb.ActiveDisplayId(serial); } catch { continue; }
+                if (again != active || again == _session.Options.DisplayId) continue;
+                Logger.I($"亮屏变化: display {cur} -> {again}，自动跟随切换");
+                if (IsDisposed) break;
+                try { BeginInvoke(() => _ = SwitchScreenAsync()); } catch { break; }
+            }
+        }, ct);
+    }
+
+    private void StopScreenWatch()
+    {
+        try { _screenWatchCts?.Cancel(); } catch { }
+        _screenWatchCts?.Dispose();
+        _screenWatchCts = null;
     }
 
     private void Status(string s) { if (!IsDisposed) _stMain.Text = s; }
@@ -1573,7 +1744,13 @@ public sealed class MainForm : Form
         });
         try
         {
-            var opts = BuildOptions();
+            var opts = await Task.Run(() =>
+            {
+                var o = BuildOptions();
+                o.DisplayId = ResolveDisplayId(dev.Serial);
+                Logger.I($"投屏屏幕: display {o.DisplayId}（目标={EffectiveScreenTarget}）");
+                return o;
+            });
             await Task.Run(() => _session.StartAsync(dev.Serial, opts, _video.Handle, progress)
                                   .WaitAsync(TimeSpan.FromSeconds(60)));
             _connected = true;
@@ -1589,6 +1766,7 @@ public sealed class MainForm : Form
             _video.Focus();
             _session.NotifyRenderSize(_video.ClientSize.Width, _video.ClientSize.Height);
             ApplyAllSettings();
+            StartScreenWatch(dev.Serial);
         }
         catch (Exception e)
         {
@@ -1614,6 +1792,7 @@ public sealed class MainForm : Form
 
     private void Disconnect()
     {
+        StopScreenWatch();
         _session.Stop();
         _connected = false;
         _miDisconnect.Enabled = false;
@@ -1631,6 +1810,7 @@ public sealed class MainForm : Form
         if (IsDisposed) return;
         BeginInvoke(async () =>
         {
+            StopScreenWatch();
             _connected = false;
             _miDisconnect.Enabled = false;
             SetNavEnabled(false);
@@ -1731,6 +1911,7 @@ public sealed class MainForm : Form
     {
         UpdateScaleChecks();
         UpdateSharpChecks();
+        UpdateScreenChecks();
         if (_miAudio != null) _miAudio.Checked = _cfg.Current.AudioEnabled;
         if (_hudPosItems?.DropDownItems.Count == 4 && _cfg.HudCorner >= 0 && _cfg.HudCorner < 4)
         {
