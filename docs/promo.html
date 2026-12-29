@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MuMuLink 说明页 — 安卓掌机 → PC 影像终端</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 发帖用长图源文件：宽度固定 1080px，用浏览器整页截图为 PNG 即可（见 README「说明页」） -->
+<style>
+  :root{
+    --bg:#13151a; --panel:#1b1e24; --panel2:#22262e; --line:#2f343d;
+    --text:#e9edf3; --dim:#9aa3b1; --accent:#4a9cff; --purple:#8a5cd6;
+    --green:#7edeb0; --gold:#f0b26b; --red:#e87a7a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    width:1080px;background:var(--bg);color:var(--text);
+    font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+    font-size:22px;line-height:1.6;-webkit-font-smoothing:antialiased;
+  }
+  .wrap{padding:0 52px 54px}
+  em{font-style:normal;color:var(--green)}
+
+  /* ---------------- 顶部 ---------------- */
+  .hero{
+    position:relative;overflow:hidden;padding:66px 52px 54px;
+    background:
+      radial-gradient(720px 380px at 12% -8%, rgba(138,92,214,.42), transparent 70%),
+      radial-gradient(680px 360px at 92% 0%, rgba(74,156,255,.30), transparent 70%),
+      linear-gradient(180deg,#1b1a2c 0%, #15171d 100%);
+    border-bottom:1px solid var(--line);
+  }
+  .brand{display:flex;align-items:center;gap:30px}
+  .brand img{width:124px;height:124px;border-radius:28px;box-shadow:0 14px 44px rgba(120,80,220,.5)}
+  .brand .t h1{margin:0;font-size:70px;letter-spacing:1px;line-height:1.1;font-weight:800}
+  .brand .t .sub{margin-top:10px;font-size:27px;color:#cfd6e2;letter-spacing:.4px}
+  .brand .t .sub b{color:#fff}
+  .lead{margin:30px 0 0;font-size:22px;color:#c9d1dd;line-height:1.75}
+  .lead p{margin:0 0 4px;padding-left:26px;position:relative}
+  .lead p:before{content:"";position:absolute;left:4px;top:14px;width:9px;height:9px;border-radius:50%;background:linear-gradient(135deg,#b78bff,#5aa7ff)}
+  .lead b{color:#fff;font-weight:600}
+  .badges{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+  .badge{
+    border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);
+    border-radius:999px;padding:7px 20px;font-size:20px;color:#dbe3ef;
+  }
+  .badge b{color:var(--green);font-weight:700}
+
+  /* ---------------- 数字条 ---------------- */
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:-26px;position:relative;z-index:2}
+  .stat{
+    background:linear-gradient(180deg,#232833,#1b1f27);border:1px solid var(--line);
+    border-radius:18px;padding:22px 20px 18px;text-align:center;
+    box-shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  .stat .n{font-size:44px;font-weight:800;color:var(--green);line-height:1.1;letter-spacing:.5px}
+  .stat .n small{font-size:22px;font-weight:600;color:#bfe9d3;margin-left:3px}
+  .stat .l{margin-top:8px;font-size:18px;color:var(--dim)}
+
+  /* ---------------- 通用块 ---------------- */
+  section{margin-top:58px}
+  h2{display:flex;align-items:center;gap:14px;font-size:36px;margin:0 0 8px;line-height:1.3}
+  h2:before{content:"";width:8px;height:34px;border-radius:4px;background:linear-gradient(180deg,var(--purple),var(--accent));flex:0 0 auto}
+  h2 small{font-size:19px;color:var(--dim);font-weight:400;letter-spacing:.5px;margin-left:4px}
+  .note{font-size:18px;color:var(--dim);margin:8px 0 0;padding-left:22px}
+  .note b{color:#c9d1dd;font-weight:600}
+
+  /* ---------------- 实机画面 ---------------- */
+  .shot{margin-top:20px}
+  .shot .frame{
+    border-radius:18px;overflow:hidden;border:1px solid #3a4150;
+    box-shadow:0 18px 44px rgba(0,0,0,.55);background:#0c0e12;line-height:0;
+  }
+  .shot .frame img{width:100%;display:block}
+  .shot .cap{display:flex;align-items:flex-start;gap:12px;margin-top:12px;padding:0 4px;font-size:19px;color:#b9c2d0}
+  .shot .cap .tag{
+    flex:0 0 auto;margin-top:2px;font-size:16px;padding:2px 11px;border-radius:6px;
+    background:rgba(126,222,176,.13);color:var(--green);border:1px solid rgba(126,222,176,.35);
+  }
+  .shot .cap b{color:#fff;font-weight:600}
+
+  /* ---------------- 优势卡片 ---------------- */
+  .adv{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:22px}
+  .adv .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px 24px 22px;
+  }
+  .adv .ico{
+    width:54px;height:54px;border-radius:14px;display:flex;align-items:center;justify-content:center;
+    font-size:29px;background:linear-gradient(135deg,rgba(138,92,214,.28),rgba(74,156,255,.22));
+    border:1px solid rgba(255,255,255,.10);margin-bottom:14px;
+  }
+  .adv h3{margin:0 0 8px;font-size:25px;line-height:1.3}
+  .adv h3 span{color:var(--green)}
+  .adv p{margin:0;font-size:19px;line-height:1.66;color:#b7c0cd}
+
+  /* ---------------- 功能清单 ---------------- */
+  .fbox{margin-top:20px;border:1px solid var(--line);border-radius:20px;overflow:hidden;background:var(--panel)}
+  .fgrid{display:grid;grid-template-columns:1fr 1fr}
+  .feat{padding:22px 26px 20px;border-bottom:1px solid var(--line)}
+  .feat:nth-child(odd){border-right:1px solid var(--line)}
+  .feat:nth-last-child(-n+2){border-bottom:0}
+  .feat h4{margin:0 0 8px;font-size:23px;display:flex;align-items:center;gap:10px}
+  .feat h4 i{
+    font-style:normal;font-size:15px;color:var(--accent);border:1px solid rgba(74,156,255,.45);
+    background:rgba(74,156,255,.12);border-radius:6px;padding:1px 8px;font-weight:600;letter-spacing:.5px;
+  }
+  .feat ul{margin:0;padding:0;list-style:none}
+  .feat li{position:relative;font-size:19px;color:#b9c2d0;padding:3px 0 3px 24px;line-height:1.55}
+  .feat li:before{
+    content:"";position:absolute;left:2px;top:13px;width:9px;height:9px;border-radius:50%;
+    background:var(--green);box-shadow:0 0 0 3px rgba(126,222,176,.15);
+  }
+  .feat li b{color:#eef2f8;font-weight:600}
+
+  /* ---------------- 三步上手 ---------------- */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:22px}
+  .step{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:30px 24px 22px}
+  .step .no{
+    position:absolute;top:-17px;left:22px;width:38px;height:38px;border-radius:50%;
+    background:linear-gradient(135deg,var(--purple),var(--accent));color:#fff;font-weight:800;font-size:21px;
+    display:flex;align-items:center;justify-content:center;border:3px solid var(--bg);
+  }
+  .step h3{margin:4px 0 8px;font-size:24px}
+  .step p{margin:0;font-size:19px;color:#b7c0cd;line-height:1.66}
+  .step p b{color:#fff}
+
+  /* ---------------- 场景 / 限制 ---------------- */
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:22px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px 26px}
+  .panel h3{margin:0 0 10px;font-size:24px}
+  .panel ul{margin:0;padding:0;list-style:none}
+  .panel li{position:relative;padding:5px 0 5px 26px;font-size:19px;color:#b9c2d0;line-height:1.6}
+  .panel li:before{content:"";position:absolute;left:3px;top:16px;width:9px;height:9px;border-radius:50%;background:var(--accent)}
+  .panel.warn li:before{background:var(--gold)}
+  .panel li b{color:#eef2f8;font-weight:600}
+  .chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
+  .chip{font-size:19px;padding:6px 16px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);color:#d5dce8}
+
+  /* ---------------- 页脚 ---------------- */
+  footer{
+    margin-top:58px;padding-top:24px;border-top:1px solid var(--line);
+    display:flex;justify-content:space-between;align-items:center;font-size:18px;color:#7f8896;
+  }
+  footer b{color:#c3ccd9;font-weight:600}
+</style>
+</head>
+<body>
+
+<!-- ======================= 顶部 ======================= -->
+<div class="hero">
+  <div class="brand">
+    <img src="../assets/icon-256.png" alt="MuMuLink">
+    <div class="t">
+      <h1>MuMuLink</h1>
+      <div class="sub">安卓掌机 → PC 影像终端 · <b>把掌机画面和声音低延迟投到电脑</b></div>
+    </div>
+  </div>
+  <div class="lead">
+    <p>把掌机变成「<b>无屏主机</b>」：画面 + 声音走数据线 / WiFi 投到电脑，<em>稳定 60 FPS、延迟 1.5 ms</em></p>
+    <p>电脑上<b>鼠标当手指、键盘直敲、Xbox 类手柄直通</b>，反过来操作掌机；掌机实体按键照常可用</p>
+    <p><em>免 Root、不用在掌机装任何 App</em>；压缩包自带全部依赖，下载解压双击即用</p>
+  </div>
+  <div class="badges">
+    <span class="badge"><b>免 Root</b> · 无需装 App</span>
+    <span class="badge"><b>USB 有线 / WiFi 无线</b> 都支持</span>
+    <span class="badge"><b>60 FPS</b> · 管线延迟 <b>1.5 ms</b></span>
+    <span class="badge"><b>中 / 英双语</b> · 深色界面</span>
+    <span class="badge"><b>解压即用</b> · 不用装环境</span>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <!-- ======================= 数字条 ======================= -->
+  <div class="stats">
+    <div class="stat"><div class="n">1.5<small>ms</small></div><div class="l">本机管线延迟（解码 + 上屏）</div></div>
+    <div class="stat"><div class="n">60<small>FPS</small></div><div class="l">稳定帧率 · 丢包 0</div></div>
+    <div class="stat"><div class="n">48<small>kHz</small></div><div class="l">立体声 · 声音同步到电脑</div></div>
+    <div class="stat"><div class="n">2~4<small>秒</small></div><div class="l">声音开关立即生效（自动重连）</div></div>
+  </div>
+
+  <!-- ======================= 实机画面 ======================= -->
+  <section>
+    <h2>实机游戏画面 <small>电脑上的 MuMuLink 窗口 · 真机实测截图</small></h2>
+    <p class="note">下面两张都是<b>真实运行</b>在电脑上的 MuMuLink 窗口：掌机 AYANEO Pocket MICRO 2 正在跑游戏，画面经数据线投到电脑窗口，左上角是实时性能面板（帧率 / 延迟 / 码率 / 音缓冲）。</p>
+
+    <div class="shot">
+      <div class="frame"><img src="img/promo-game-brotato.jpg" alt="Brotato in MuMuLink"></div>
+      <div class="cap">
+        <span class="tag">实测 61 FPS · 管线 1.5 ms</span>
+        <span><b>《Brotato》</b>：HUD 实时显示 61 FPS、延迟 1.5 ms（解码 1.0 ms + 上屏 0.5 ms）、音缓冲 250 ms、丢包 0</span>
+      </div>
+    </div>
+
+    <div class="shot" style="margin-top:26px">
+      <div class="frame"><img src="img/promo-game-d2r.jpg" alt="Diablo II Resurrected in MuMuLink"></div>
+      <div class="cap">
+        <span class="tag">实测 28 FPS · 管线 1.6 ms</span>
+        <span><b>《暗黑破坏神 II：重制版》</b>：在电脑大屏上刷图，鼠标直接点地面走路、放技能；掌机声音同步到电脑音响</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= 核心优势 ======================= -->
+  <section>
+    <h2>核心优势 <small>为什么用 MuMuLink</small></h2>
+    <div class="adv">
+      <div class="card">
+        <div class="ico">⚡</div>
+        <h3>延迟只有 <span>1.5 ms</span></h3>
+        <p>解码在程序内部完成，每收到一帧立刻解、立刻显示（解码 0.9 ms + 上屏 0.5 ms）。告别旧方案 50 ms+ 的「慢半拍」，跟手到感觉不到投屏。</p>
+      </div>
+      <div class="card">
+        <div class="ico">🔊</div>
+        <h3>声音同步到电脑</h3>
+        <p>掌机的声音走电脑音箱 / 耳机，OPUS 48 kHz 立体声，可调缓冲与声画偏移。勾选 / 取消「使用设备声音」<b>立即切换</b>（约 2~4 秒）。</p>
+      </div>
+      <div class="card">
+        <div class="ico">🖱️</div>
+        <h3>用电脑反过来操作掌机</h3>
+        <p>鼠标就是手指：点击、拖动、滚轮；键盘字母 / 方向键 / Enter 直接输入；Xbox 类手柄直通，在掌机里被识别成一个原生手柄。</p>
+      </div>
+      <div class="card">
+        <div class="ico">🎮</div>
+        <h3>掌机按键照常能用</h3>
+        <p>实体按键不绕道电脑，手感延迟最低。菜单条右侧还常驻「<b>返回 / 主页 / 多任务</b>」三个按钮，躺床上也不用摸掌机。</p>
+      </div>
+      <div class="card">
+        <div class="ico">📶</div>
+        <h3>有线无线都行</h3>
+        <p>数据线一线即连；无线连接会自动开通并记住地址，拔掉线照样玩，断线还会自动重连。两种方式实测都是 60 FPS 流畅。</p>
+      </div>
+      <div class="card">
+        <div class="ico">🛠️</div>
+        <h3>小白也能直接用</h3>
+        <p>只有四个菜单：连接 / 画面 / 声音 / 关于，术语全收起来。带<b>一键设置</b>（速度优先 / 均衡 / 画质优先）、<b>快捷检查 9 项 + 一键修复</b>，连不上会告诉你点哪。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= 支持的功能 ======================= -->
+  <section>
+    <h2>支持的功能 <small>全部真机验证，持续更新</small></h2>
+    <div class="fbox">
+      <div class="fgrid">
+        <div class="feat">
+          <h4><i>画面</i> 投屏</h4>
+          <ul>
+            <li>H.265 硬件编码，<b>960×640 原生画质</b></li>
+            <li>稳定 <b>60 FPS</b>，管线延迟约 <b>1.5 ms</b></li>
+            <li>横竖屏切换不花屏，自动重建画面</li>
+            <li>支持 H.264 / H.265 / AV1 编码</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h4><i>显示</i> 调节</h4>
+          <ul>
+            <li>三档铺满方式：保持比例 / 铺满 / 1:1</li>
+            <li>窗口自动适应比例，全屏（双击 / F11）</li>
+            <li>全屏时鼠标推到顶边滑出悬浮菜单</li>
+            <li>实时性能面板（帧率 / 延迟 / 码率 / 音缓冲 / 迷你曲线）</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h4><i>画面</i> 增强</h4>
+          <ul>
+            <li><b>清晰度锐化</b>（默认 0.35，放大不发虚）</li>
+            <li>画面风格四档预设：极限低延迟 / 平衡 / 高清 / 省带宽</li>
+            <li>转屏 90°、掌机熄屏 / 亮屏、保持唤醒</li>
+            <li>显示细节（色彩矩阵 / 垂直同步 / 撕裂窗口 / 亮度对比度饱和度）</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h4><i>声音</i> 同步</h4>
+          <ul>
+            <li>「使用设备声音」开关<b>立即生效</b>（自动重连 2~4 秒）</li>
+            <li>缓冲大小 / 声画偏移 / 音量可调</li>
+            <li>OPUS 48 kHz 立体声 → 电脑默认扬声器</li>
+            <li>声音开关、面板、预设改了都会自动对齐当前会话</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h4><i>输入</i> 反向操控</h4>
+          <ul>
+            <li><b>鼠标当手指</b>：左键点击 / 拖动、滚轮滚动</li>
+            <li>键盘：方向键、字母、数字、Enter、Esc、Tab、Delete</li>
+            <li>快捷键 F1 返回 / F2 主页 / F3 熄屏亮屏 / F5 用数据线连接</li>
+            <li><b>Xbox 类手柄直通</b>（虚拟成掌机原生手柄）</li>
+            <li>返回 / 主页 / 多任务 一键触发</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h4><i>连接</i> 与设备</h4>
+          <ul>
+            <li><b>USB 有线</b>：插线点一下就连</li>
+            <li><b>WiFi 无线</b>：自动开通 tcpip、记住地址、拔线继续玩</li>
+            <li>支持 mDNS 搜索、手动输入 IP、多设备切换</li>
+            <li>断线自动重连、连接等待动态进度、断开前确认</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h4><i>诊断</i> 与体检</h4>
+          <ul>
+            <li><b>快捷检查 9 项</b>：操作系统 / adb / USB 通道 / 设备连接 / 掌机休眠 / scrcpy-server / 解码器 / 配置 / 数据目录</li>
+            <li>能自动修的<b>一键修复</b>，修不了的给图文指引</li>
+            <li>延迟自检、一键截图、日志一键打开</li>
+            <li>未连接 / 断开后画面区直接提示「下一步点哪」</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h4><i>体验</i> 与外观</h4>
+          <ul>
+            <li><b>中 / 英双语</b>，一键切换（关于 → 语言）</li>
+            <li>深色界面、自绘深色弹窗与 HUD</li>
+            <li>设置自动保存，启动 <code>--auto</code> 自动连上次的设备</li>
+            <li>命令行开关：<code>--fullscreen</code> / <code>--gamepad</code> / <code>--decoder</code> 等</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= 三步上手 ======================= -->
+  <section>
+    <h2>三步上手 <small>下载解压 → 插线 → 开玩</small></h2>
+    <div class="steps">
+      <div class="step">
+        <div class="no">1</div>
+        <h3>掌机开 USB 调试</h3>
+        <p>掌机「设置 → 关于 → 连点版本号」打开开发者选项，再开启 <b>USB 调试</b>；插上数据线，在掌机弹窗里点「<b>允许</b>」。</p>
+      </div>
+      <div class="step">
+        <div class="no">2</div>
+        <h3>电脑双击打开</h3>
+        <p>解压 MuMuLink 压缩包，双击 <b>MuMuLink.exe</b>；点顶部「<b>连接 → 有线连接</b>」，画面和声音就上电脑了。不用装 .NET、不用装 adb。</p>
+      </div>
+      <div class="step">
+        <div class="no">3</div>
+        <h3>想拔线就点无线</h3>
+        <p>点「<b>连接 → 无线连接</b>」，程序会自动帮掌机开通无线并记住地址，提示「可以拔线了」后拔掉数据线继续玩。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= 场景 & 限制 ======================= -->
+  <section>
+    <div class="two">
+      <div class="panel">
+        <h3>适合这些场景</h3>
+        <div class="chips">
+          <span class="chip">小屏变大屏</span>
+          <span class="chip">掌机音质 → 电脑音箱 / 耳机</span>
+          <span class="chip">键鼠 / 手柄玩安卓游戏</span>
+          <span class="chip">躺床上远程玩掌机</span>
+          <span class="chip">电脑上录屏 / 直播素材</span>
+          <span class="chip">掌机当无屏主机</span>
+        </div>
+        <ul style="margin-top:14px">
+          <li>掌机算力跑游戏，电脑只负责「显示 + 出声 + 操作」</li>
+          <li>不用 root、不用刷机、不用在掌机上安装任何 App</li>
+          <li>压缩包自带运行所需的一切，换台电脑拷过去就能用</li>
+        </ul>
+      </div>
+      <div class="panel warn">
+        <h3>运行环境与已知限制</h3>
+        <ul>
+          <li>电脑：<b>Windows 10 / 11（64 位）</b>；掌机：Android 11+（实测 AYANEO Pocket MICRO 2）</li>
+          <li>带 DRM 保护的界面（部分视频 App）投出来是黑屏，系统级限制</li>
+          <li>录制、剪贴板同步、多指手势还在路上</li>
+          <li>手柄直通已实现，个别游戏的兼容性以实测为准</li>
+          <li>设备端使用开源 scrcpy 5.2 的 server 组件，电脑端为自研客户端</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span><b>MuMuLink</b> · 安卓掌机 → PC 影像终端</span>
+    <span>作者 <b>Hua Miller / MuMu SD</b> · 2026.12 · 数据来自真机实测</span>
+  </footer>
+
+</div>
+</body>
+</html>

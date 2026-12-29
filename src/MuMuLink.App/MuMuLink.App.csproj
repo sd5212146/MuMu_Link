@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>MuMuLink</AssemblyName>
+    <RootNamespace>MuMuLink.App</RootNamespace>
+    <Platforms>x64</Platforms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>mumulink.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Product>MuMuLink</Product>
+    <Company>MuMuLink</Company>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MuMuLink.Core\MuMuLink.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 随程序分发的图标：窗口/任务栏用 -->
+    <Content Include="mumulink.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

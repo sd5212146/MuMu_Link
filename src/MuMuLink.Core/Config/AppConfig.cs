@@ -1,0 +1,231 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using MuMuLink.Core.Scrcpy;
+using MuMuLink.Core.Utils;
+
+namespace MuMuLink.Core.Config;
+
+/// <summary>一套可调参数。既作为全局默认，也作为"每个游戏一份"的模板。</summary>
+public sealed class LinkProfile
+{
+    public string Name { get; set; } = "默认";
+
+    // 视频
+    public VideoCodecName VideoCodec { get; set; } = VideoCodecName.H265;
+    public int VideoBitRate { get; set; } = 10_000_000;
+    public int MaxFps { get; set; } = 60;
+    public int MaxSize { get; set; }
+    public string? VideoEncoder { get; set; }
+    public string? VideoCodecOptions { get; set; }
+    public string? Crop { get; set; }
+    public float Angle { get; set; }
+    public string? CaptureOrientation { get; set; }
+
+    // 音频
+    public bool AudioEnabled { get; set; } = true;
+    public AudioCodecName AudioCodec { get; set; } = AudioCodecName.Opus;
+    public int AudioBitRate { get; set; } = 128_000;
+    public AudioSourceName AudioSource { get; set; } = AudioSourceName.Output;
+    public int AudioLatencyMs { get; set; } = 25;
+    public int AudioDelayMs { get; set; }
+    public int AudioMaxBufferMs { get; set; } = 120;
+    public float Volume { get; set; } = 1f;
+
+    // 呈现
+    public bool VSync { get; set; }
+    public bool AllowTearing { get; set; } = true;
+    public int ColorMode { get; set; } = 1;      // 0=601有限 1=709有限 2=709全范围
+    public float Brightness { get; set; }
+    public float Contrast { get; set; } = 1f;
+    public float Saturation { get; set; } = 1f;
+    /// <summary>锐化强度 0..1。掌机原生就是 640x960，拉到 2K/4K 屏上必须靠算法补高频才不发虚。</summary>
+    public float Sharpen { get; set; } = 0.35f;
+    /// <summary>0=保持比例（黑边） 1=铺满窗口（拉伸） 2=1:1 像素。</summary>
+    public int ScaleMode { get; set; }
+
+    // 输入
+    public bool ControlEnabled { get; set; } = true;
+    public bool GamepadEnabled { get; set; }
+    public int GamepadIndex { get; set; }
+    public float DeadZoneScale { get; set; } = 1f;
+    public bool MouseAsTouch { get; set; } = true;
+    public bool ShowTouches { get; set; }
+
+    // 设备行为
+    public bool StayAwake { get; set; } = true;
+    public bool PowerOffOnClose { get; set; }
+    public bool RawStream { get; set; }
+
+    public LinkOptions ToOptions() => new()
+    {
+        VideoCodec = VideoCodec,
+        VideoBitRate = VideoBitRate,
+        MaxFps = MaxFps,
+        MaxSize = MaxSize,
+        VideoEncoder = VideoEncoder,
+        VideoCodecOptions = VideoCodecOptions,
+        Crop = Crop,
+        Angle = Angle,
+        CaptureOrientation = CaptureOrientation,
+        AudioEnabled = AudioEnabled,
+        AudioCodec = AudioCodec,
+        AudioBitRate = AudioBitRate,
+        AudioSource = AudioSource,
+        ControlEnabled = ControlEnabled,
+        StayAwake = StayAwake,
+        PowerOffOnClose = PowerOffOnClose,
+        ShowTouches = ShowTouches,
+        RawStream = RawStream,
+    };
+
+    public static LinkProfile FromOptions(LinkOptions o) => new()
+    {
+        VideoCodec = o.VideoCodec,
+        VideoBitRate = o.VideoBitRate,
+        MaxFps = o.MaxFps,
+        MaxSize = o.MaxSize,
+        VideoEncoder = o.VideoEncoder,
+        VideoCodecOptions = o.VideoCodecOptions,
+        Crop = o.Crop,
+        Angle = o.Angle,
+        CaptureOrientation = o.CaptureOrientation,
+        AudioEnabled = o.AudioEnabled,
+        AudioCodec = o.AudioCodec,
+        AudioBitRate = o.AudioBitRate,
+        AudioSource = o.AudioSource,
+        ControlEnabled = o.ControlEnabled,
+        StayAwake = o.StayAwake,
+        PowerOffOnClose = o.PowerOffOnClose,
+        ShowTouches = o.ShowTouches,
+        RawStream = o.RawStream,
+    };
+}
+
+/// <summary>一个游戏（前台应用包名）绑定一套参数。</summary>
+public sealed class GameBinding
+{
+    public string Package { get; set; } = "";
+    public string ProfileName { get; set; } = "默认";
+}
+
+public sealed class AppConfig
+{
+    public LinkProfile Current { get; set; } = new();
+    public List<LinkProfile> Profiles { get; set; } = new();
+    public List<GameBinding> Bindings { get; set; } = new();
+
+    public bool AutoConnect { get; set; }
+    public bool AutoReconnect { get; set; } = true;
+    public bool Hud { get; set; } = true;
+    /// <summary>HUD 位置：0=左上 1=右上 2=左下 3=右下。</summary>
+    public int HudCorner { get; set; } = 0;
+    /// <summary>横竖屏切换时自动把窗口宽度调成与画面同比例。</summary>
+    public bool AutoFitWindow { get; set; } = true;
+    public bool FullscreenOnConnect { get; set; }
+    public string? LastDeviceSerial { get; set; }
+    /// <summary>WiFi 连接上次填的地址，IP 和端口分开存（混在一个框里小白会写成 1.2.3.4:5555 然后填错位置）。</summary>
+    public string? WifiIp { get; set; }
+    public int WifiPort { get; set; } = 5555;
+    public string? AdbPath { get; set; }
+    public string? ServerJarPath { get; set; }
+    public string? FfmpegPath { get; set; }
+    public string? DecoderBackend { get; set; }     // auto | avcodec | ffmpeg | mf
+    public bool DebugLog { get; set; }
+    public int WindowWidth { get; set; } = 1180;
+    public int WindowHeight { get; set; } = 760;
+    /// <summary>界面语言："zh"（中文）或 "en"（English）。在「关于 → 语言」切换。</summary>
+    public string Language { get; set; } = "zh";
+
+    [JsonIgnore]
+    public static string FilePath { get; } = Path.Combine(AppPaths.DataDir, "config.json");
+
+    public static AppConfig Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath));
+                if (cfg != null)
+                {
+                    cfg.Migrate();
+                    Logger.D("已载入配置: " + FilePath);
+                    return cfg;
+                }
+            }
+        }
+        catch (Exception e) { Logger.W("配置文件读取失败，使用默认值: " + e.Message); }
+
+        var def = new AppConfig();
+        def.SeedDefaults();
+        return def;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.DataDir);
+            File.WriteAllText(FilePath,
+                JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception e) { Logger.W("配置保存失败: " + e.Message); }
+    }
+
+    /// <summary>补上内置预设，并保证 Current 一定存在。</summary>
+    private void Migrate()
+    {
+        if (Profiles.Count == 0) SeedDefaults();
+        foreach (var p in PresetFactory.BuiltIn())
+            if (Profiles.All(x => x.Name != p.Name)) Profiles.Add(p);
+    }
+
+    private void SeedDefaults() => Profiles.AddRange(PresetFactory.BuiltIn());
+
+    public LinkProfile GetProfile(string name) =>
+        Profiles.FirstOrDefault(p => p.Name == name) ?? Current;
+
+    /// <summary>按前台应用找绑定的预设，没有就用当前。</summary>
+    public LinkProfile ResolveForApp(string? foregroundPackage)
+    {
+        if (!string.IsNullOrEmpty(foregroundPackage))
+        {
+            var b = Bindings.FirstOrDefault(x =>
+                x.Package.Equals(foregroundPackage, StringComparison.OrdinalIgnoreCase));
+            if (b != null) return GetProfile(b.ProfileName);
+        }
+        return Current;
+    }
+}
+
+/// <summary>内置档位。数值按"960x640@60 + USB3 带宽充裕"来定。</summary>
+public static class PresetFactory
+{
+    public static IEnumerable<LinkProfile> BuiltIn()
+    {
+        yield return new LinkProfile
+        {
+            Name = "极限低延迟",
+            VideoCodec = VideoCodecName.H265, VideoBitRate = 6_000_000, MaxFps = 60,
+            AudioLatencyMs = 15, AudioMaxBufferMs = 80, VSync = false,
+        };
+        yield return new LinkProfile
+        {
+            Name = "平衡",
+            VideoCodec = VideoCodecName.H265, VideoBitRate = 10_000_000, MaxFps = 60,
+            AudioLatencyMs = 25, AudioMaxBufferMs = 120, VSync = false,
+        };
+        yield return new LinkProfile
+        {
+            Name = "高清",
+            VideoCodec = VideoCodecName.H265, VideoBitRate = 20_000_000, MaxFps = 60,
+            AudioLatencyMs = 40, AudioMaxBufferMs = 250, VSync = false,
+        };
+        yield return new LinkProfile
+        {
+            Name = "省带宽",
+            VideoCodec = VideoCodecName.H265, VideoBitRate = 3_000_000, MaxFps = 30, MaxSize = 720,
+            AudioBitRate = 96_000, AudioLatencyMs = 40, VSync = false,
+        };
+    }
+}

@@ -1,0 +1,18 @@
+# Build output
+DEV/build/
+bin/
+obj/
+.vs/
+*.user
+
+# Local-only dev folder: portable .NET SDK, scrcpy/platform-tools copies, build notes, helper scripts
+DEV/
+
+# Release artifacts are published via GitHub Releases instead of git
+release/
+dist/
+
+# Misc
+*.log
+*.pdb
+Thumbs.db

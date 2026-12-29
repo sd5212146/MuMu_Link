@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MuMuLink 使用指南 — 安卓掌机 → PC 影像终端</title>
+<meta name="description" content="MuMuLink 使用说明：三步把安卓掌机画面投到电脑，用键盘鼠标手柄操作掌机。含界面认识、参数怎么选、常见问题排查。">
+<style>
+  :root{
+    --bg:#181a1e; --bar:#202329; --panel:#1e2126; --section:#282c33; --control:#30353d;
+    --accent:#4a9cff; --accent-strong:#2e7ce0; --text:#dfe3e8; --dim:#969eaa;
+    --value:#7edeb0; --line:#343941; --warn:#f0b26b; --bad:#e87a7a;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:var(--bg);color:var(--text);
+    font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;
+    font-size:16px;line-height:1.75;-webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{
+    font-family:Consolas,"Cascadia Mono",monospace;font-size:.92em;
+    background:var(--control);border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--value);
+  }
+  kbd{
+    font-family:Consolas,monospace;font-size:.88em;background:var(--section);color:var(--text);
+    border:1px solid #454c57;border-bottom-width:2px;border-radius:5px;padding:1px 7px;white-space:nowrap;
+  }
+  /* ---------- 顶部 ---------- */
+  header.top{
+    position:sticky;top:0;z-index:20;background:rgba(24,26,30,.94);backdrop-filter:blur(6px);
+    border-bottom:1px solid var(--line);
+  }
+  .top-in{max-width:1120px;margin:0 auto;padding:10px 20px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.3px}
+  .brand img{width:26px;height:26px;display:block;border-radius:5px}
+  nav.toc{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+  nav.toc a{
+    color:var(--dim);font-size:14px;padding:5px 11px;border-radius:20px;border:1px solid transparent;
+  }
+  nav.toc a:hover{color:var(--text);background:var(--section);text-decoration:none}
+  nav.toc a.on{color:#fff;background:var(--accent-strong);border-color:var(--accent)}
+  .progress{max-width:1120px;margin:0 auto;padding:0 20px 9px;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--dim)}
+  .bar{flex:1;height:5px;background:var(--section);border-radius:3px;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--value));transition:width .3s}
+  /* ---------- 主体 ---------- */
+  main{max-width:1120px;margin:0 auto;padding:26px 20px 90px}
+  section{margin:0 0 46px;scroll-margin-top:104px}
+  h1{font-size:30px;margin:6px 0 10px}
+  h2{font-size:23px;margin:0 0 18px;padding-left:13px;border-left:4px solid var(--accent);line-height:1.35}
+  h3{font-size:18px;margin:26px 0 10px;color:#eaeef3}
+  p{margin:10px 0}
+  .dim{color:var(--dim)}
+  .small{font-size:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px}
+  .grid{display:grid;gap:16px}
+  .g3{grid-template-columns:repeat(auto-fit,minmax(268px,1fr))}
+  .g2{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+  ul{margin:8px 0;padding-left:22px}
+  li{margin:5px 0}
+  /* ---------- 首屏 ---------- */
+  .hero{display:flex;gap:26px;align-items:center;flex-wrap:wrap;margin-bottom:30px}
+  .hero img.logo{width:104px;height:104px;border-radius:16px;flex:0 0 auto}
+  .hero .txt{flex:1 1 420px}
+  .hero .sub{color:var(--dim);font-size:17px;margin:0 0 14px}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .badge{background:var(--section);border:1px solid var(--line);border-radius:20px;padding:3px 12px;font-size:13px;color:var(--dim)}
+  .badge b{color:var(--value);font-weight:600}
+  /* ---------- 步骤 ---------- */
+  .steps{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+  .step{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px 20px 22px}
+  .step .no{
+    position:absolute;top:-13px;left:18px;width:28px;height:28px;border-radius:50%;
+    background:var(--accent-strong);color:#fff;font-weight:700;font-size:15px;
+    display:flex;align-items:center;justify-content:center;border:2px solid var(--bg);
+  }
+  .step h3{margin:2px 0 8px;font-size:17px}
+  .step.done{border-color:var(--value);background:#1b2420}
+  .step .tick{
+    display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);
+    font-size:14px;color:var(--dim);cursor:pointer;user-select:none;
+  }
+  .step .tick input{width:17px;height:17px;accent-color:var(--value);cursor:pointer}
+  .hint{background:#232a33;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;padding:10px 14px;margin:12px 0;font-size:15px}
+  .hint.warn{border-left-color:var(--warn);background:#2b2721}
+  .hint.ok{border-left-color:var(--value);background:#20291f}
+  /* ---------- 表格 ---------- */
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:15px}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:600;background:var(--section)}
+  tbody tr:hover{background:#1c2025}
+  td b{color:var(--value);font-weight:600}
+  .tbl-wrap{overflow-x:auto}
+  /* ---------- 图 ---------- */
+  figure{margin:16px 0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+  figure img{width:100%;height:auto;display:block;border-radius:7px;cursor:zoom-in}
+  figcaption{color:var(--dim);font-size:14px;margin-top:9px;padding-left:2px}
+  .fig-row{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+  /* ---------- 折叠 ---------- */
+  details{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:10px 0;overflow:hidden}
+  details summary{
+    cursor:pointer;padding:13px 18px;font-weight:600;list-style:none;display:flex;align-items:center;gap:10px;color:#e8ecf1;
+  }
+  details summary::-webkit-details-marker{display:none}
+  details summary:before{content:"＋";color:var(--accent);font-weight:400;width:16px;flex:0 0 auto}
+  details[open] summary:before{content:"－"}
+  details[open] summary{border-bottom:1px solid var(--line)}
+  details .body{padding:6px 18px 16px}
+  details.faq summary:before{content:"？";color:var(--warn)}
+  /* ---------- 按钮 ---------- */
+  .btn{
+    display:inline-flex;align-items:center;gap:7px;background:var(--control);color:var(--text);
+    border:1px solid #454c57;border-radius:8px;padding:7px 14px;font-size:14px;cursor:pointer;font-family:inherit;
+  }
+  .btn:hover{background:#3a4048}
+  .btn.primary{background:var(--accent-strong);border-color:var(--accent);color:#fff}
+  .btn.primary:hover{background:#3a8bf0}
+  .copy-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+  /* ---------- 灯箱 ---------- */
+  #lb{position:fixed;inset:0;background:rgba(8,9,11,.94);display:none;z-index:60;padding:26px;overflow:auto}
+  #lb.on{display:flex;align-items:center;justify-content:center}
+  #lb img{max-width:96%;max-height:92vh;border-radius:8px;border:1px solid var(--line)}
+  /* ---------- 页脚 ---------- */
+  footer{border-top:1px solid var(--line);margin-top:40px;padding-top:22px;color:var(--dim);font-size:14px}
+  .tag{display:inline-block;background:var(--section);border:1px solid var(--line);border-radius:6px;padding:0 8px;font-size:13px;color:var(--dim)}
+  .ok{color:var(--value)} .no{color:var(--bad)} .mid{color:var(--warn)}
+  @media (max-width:640px){ body{font-size:15px} h1{font-size:24px} nav.toc{display:none} }
+  @media print{
+    header.top,#lb,.tick,.btn{display:none!important}
+    body{background:#fff;color:#111}
+    .card,.step,figure,details{border-color:#ccc;background:#fff}
+    details{page-break-inside:avoid} details[open] summary{border:0}
+    a{color:#111}
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-in">
+    <div class="brand"><img src="../assets/icon-128.png" alt="MuMuLink">MuMuLink 使用指南</div>
+    <nav class="toc">
+      <a href="#need">准备</a>
+      <a href="#start">三步开始</a>
+      <a href="#ui">认识界面</a>
+      <a href="#play">怎么玩</a>
+      <a href="#tune">参数怎么选</a>
+      <a href="#faq">遇到问题</a>
+      <a href="#adv">进阶</a>
+    </nav>
+  </div>
+  <div class="progress">
+    <span>引导进度</span>
+    <span class="bar"><i id="pgBar"></i></span>
+    <span id="pgTxt">0 / 3 步</span>
+    <button class="btn" id="pgReset" style="padding:2px 10px;font-size:12px">重置勾选</button>
+  </div>
+</header>
+
+<main>
+
+<!-- ============ 首屏 ============ -->
+<section id="hero">
+  <div class="hero">
+    <img class="logo" src="../assets/icon-256.png" alt="MuMuLink LOGO">
+    <div class="txt">
+      <h1>把掌机接到电脑上，当大屏来玩</h1>
+      <p class="sub">一根 USB 线，掌机的画面和声音就投到电脑；电脑上还能用<strong>鼠标、键盘、手柄</strong>反过来操作掌机。掌机自己的按键照常能用。</p>
+      <div class="badges">
+        <span class="badge">实测 <b>60 帧</b></span>
+        <span class="badge">本机管线延迟 <b>35–52 毫秒</b></span>
+        <span class="badge">不用 root</span>
+        <span class="badge">掌机上不用装 App</span>
+        <span class="badge">不用联网</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">它适合谁</h3>
+    <p>掌机屏幕小、喇叭弱，想坐在电脑前玩掌机里的游戏和 App。MuMuLink 让掌机当"没有屏幕的主机"，电脑当<strong>显示器 + 音响 + 控制器</strong>。画面走 USB，比无线投屏稳、延迟低。</p>
+    <p class="dim small">不适合：需要零延迟的音游（任何投屏都有几十毫秒延迟），以及带版权保护的 App（投出来是黑的，见<a href="#faq">常见问题</a>）。</p>
+  </div>
+</section>
+
+<!-- ============ 准备 ============ -->
+<section id="need">
+  <h2>先准备这三样</h2>
+  <div class="grid g3">
+    <div class="card">
+      <h3 style="margin-top:0">① 一根能传数据的 USB 线</h3>
+      <p class="dim small">有些线只能充电，插上后电脑永远认不到设备。<strong>优先用掌机原装线</strong>；台式机建议插主机背面的 USB 口。</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">② 一台 Windows 电脑</h3>
+      <p class="dim small">Windows 10 / 11，64 位。MuMuLink 自带运行所需的全部组件，<strong>不需要联网、不需要另外装东西</strong>。</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">③ 掌机打开"USB 调试"</h3>
+      <p class="dim small">这是唯一需要在掌机上做的设置，下一步有具体点法。<strong>只需开一次</strong>，之后一直有效。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 三步开始 ============ -->
+<section id="start">
+  <h2>三步开始（可以照着点，勾一下记住做到哪了）</h2>
+
+  <div class="steps">
+    <div class="step" id="s1">
+      <span class="no">1</span>
+      <h3>掌机开启 USB 调试</h3>
+      <p>安卓通用点法（掌机界面名字可能略有不同）：</p>
+      <ol style="padding-left:20px;margin:6px 0">
+        <li>进 <b>设置 → 关于本机 / 设备信息</b></li>
+        <li>找到 <b>版本号</b>，<b>连续点 7 下</b>，提示"已开启开发者模式"</li>
+        <li>回设置，进 <b>开发者选项</b>（部分机型在"系统"里）</li>
+        <li>打开 <b>USB 调试</b> 开关</li>
+      </ol>
+      <div class="hint small">AYANEO / 多数掌机：开发者选项在 <b>设置 → 系统 → 开发者选项</b>。找不到就直接在设置的搜索框里搜"开发者"或"USB 调试"。</div>
+      <label class="tick"><input type="checkbox" data-step="1"> 掌机上已经打开 USB 调试</label>
+    </div>
+
+    <div class="step" id="s2">
+      <span class="no">2</span>
+      <h3>插线，并在掌机上点"允许"</h3>
+      <p>用数据线把掌机连到电脑。掌机会弹一个窗口：</p>
+      <div class="hint">
+        <b>允许 USB 调试吗？</b><br>
+        先勾选 <b>一律允许使用这台计算机进行调试</b>，再点 <b>允许 / 确定</b>。<br>
+        <span class="dim small">没勾"一律允许"的话，每次换线、重启都可能再弹一次；弹窗如果被忽略掉，设备就一直连不上。</span>
+      </div>
+      <p class="dim small">掌机下拉通知栏里，USB 用途如果显示"仅充电"，改成 <b>传输文件 (MTP)</b>。</p>
+      <label class="tick"><input type="checkbox" data-step="2"> 已在掌机上点过"允许"</label>
+    </div>
+
+    <div class="step" id="s3">
+      <span class="no">3</span>
+      <h3>打开 MuMuLink，点连接</h3>
+      <ol style="padding-left:20px;margin:6px 0">
+        <li>双击 <b>MuMuLink.exe</b> 打开程序</li>
+        <li>菜单 <b>连接 → 用数据线连接（有线）</b>（或直接按 <kbd>F5</kbd>）</li>
+        <li>没插好时它会一步步告诉你该做什么（开 USB 调试、点“允许”、改传输文件）</li>
+      </ol>
+      <p>2～4 秒后画面就出来了。底部状态栏会出现 <span class="ok">已连接 …</span>，左上角 HUD 开始跳帧率数字。</p>
+      <div class="hint ok small">第一次连接如果画面迟迟不出，别重复点连接；等 5 秒，或看<a href="#faq">遇到问题</a>第一条。</div>
+      <label class="tick"><input type="checkbox" data-step="3"> 已经看到掌机画面了</label>
+    </div>
+  </div>
+
+  <div class="hint warn" style="margin-top:20px">
+    <strong>连接正常的样子：</strong>HUD 里 <b>FPS 55–60</b>、<b>丢包 0</b>、<b>管线 30–60 ms</b>。
+    如果 FPS 只有个位数或"丢包"一直涨，见<a href="#faq">遇到问题</a>。
+  </div>
+</section>
+
+<!-- ============ 认识界面 ============ -->
+<section id="ui">
+  <h2>认识界面：只有四个地方需要知道</h2>
+
+  <figure>
+    <img src="img/01-window.jpg" alt="MuMuLink 主界面">
+    <figcaption>连上之后的主界面。中间是掌机画面，四周只有三条细条：标题栏、菜单、状态栏。</figcaption>
+  </figure>
+
+  <div class="grid g2">
+    <div class="card">
+      <h3 style="margin-top:0">1 · 菜单（顶部）</h3>
+      <p class="dim small">常用功能都在这几个菜单里；需要懂术语的全收在最后那个「高级」里，你可以永远不碰它。</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">2 · 画面（中间）</h3>
+      <p class="dim small">掌机屏幕。想操作掌机，<strong>先用鼠标点一下这里</strong>，键盘才听得你的。</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">3 · HUD（画面左上角）</h3>
+      <p class="dim small">实时读数，用来判断"卡不卡、丢不丢包"。位置可在 <b>画面 → 数据显示在哪一角</b> 换到四个角。</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">4 · 状态栏（底部）</h3>
+      <p class="dim small">左边是连接状态，右边是帧率 / 延迟 / 分辨率 / 解码方式。</p>
+    </div>
+  </div>
+
+  <figure>
+    <img src="img/04-topbar.jpg" alt="标题栏、菜单与 HUD">
+    <figcaption>菜单与 HUD 读数。数据遮住画面时关掉它：<b>画面 → 显示实时数据</b>。</figcaption>
+  </figure>
+
+  <h3>菜单分别管什么</h3>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:88px">菜单</th><th>里面有什么</th><th>什么时候用</th></tr></thead>
+    <tbody>
+      <tr><td><b>连接</b></td><td>只有四项：<b>用数据线连接（有线）</b> / <b>用无线连接（WiFi）</b> / <b>断开当前连接</b> / <b>环境检查</b>。接了两台时才会多出「换一台设备」</td><td>开始投屏、改用无线、断开、出问题</td></tr>
+      <tr><td><b>画面</b></td><td><b>一键推荐</b> / 全屏 / 显示实时数据 / 画面怎么铺满 / 窗口自动变比例 / <b>清晰度</b> / 掌机熄屏 / 转屏 / 画面风格</td><td>画面有黑边、被拉长、发虚、想全屏、想让掌机熄屏省电</td></tr>
+      <tr><td><b>声音</b></td><td>掌机的声音放到电脑（开关）/ 声音设置…（大小、缓冲、偏移）</td><td>没声音、声音断、声音对不上口型</td></tr>
+      <tr><td><b>体检</b></td><td><b>一键检查环境</b> / <b>一键修复</b> / 测一下延迟和帧率 / 保存当前画面截图 / 打开日志文件夹</td><td><strong>连不上先点这个</strong>；想留图、反馈问题</td></tr>
+      <tr><td><b>帮助</b></td><td>快捷键与上手说明 / 一键检查环境 / 关于</td><td>忘了按键</td></tr>
+      <tr><td><b>高级</b></td><td>画面编码（码率/帧率/限边）/ 显示细节（色彩/撕裂/亮度）/ 操作设置（手柄、鼠标当手指）/ 掌机行为 / 拔了又插自动重连 / 不用无线了切回只用线 / mDNS 搜索 / 手输 IP / 存回预设</td><td>只有你知道自己在改什么时才进</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="hint ok">
+    <strong>两个“不知道怎么办”时的万能按钮：</strong><br>
+    • <b>画面 → 一键推荐</b>：自动帮你挑好显示方式、清晰度、开关、数据叠加，不用懂任何术语。<br>
+    • <b>体检 → 一键检查环境</b>：连不上、没声音、没画面时点它，会用红黄绿告诉你哪一项有问题，能自动修的有个「一键修复」。
+  </div>
+
+  <div class="hint">
+    <strong>菜单条最右侧还有一组【掌机按键】：</strong>圆角底、蓝色字、带小图标的三个按钮 ——
+    <b>◁ 返回</b> / <b>⌂ 主页</b> / <b>▣ 多任务</b>，就是掌机上那三个金刚键，不想记 F1/F2 时直接点它们。
+    没连上时整组会变灰（灰了就是点不动，不是坏了）。<strong>全屏时也能用</strong>：把鼠标推到<strong>屏幕最上边缘</strong>菜单会浮出来，移开 3 秒自动收起；<strong>全屏时右键画面</strong>也能直接弹出整套菜单（也可以直接按 <kbd>F1</kbd> / <kbd>F2</kbd>）。
+  </div>
+
+  <figure>
+    <img src="img/05-status.jpg" alt="底部状态栏">
+    <figcaption>状态栏：左"已连接 设备名"，右"FPS / 管线 / 分辨率 / 编码"。</figcaption>
+  </figure>
+
+  <h3>HUD 上的数字怎么看</h3>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:130px">读数</th><th>是什么意思</th><th style="width:190px">正常范围</th></tr></thead>
+    <tbody>
+      <tr><td><b>FPS</b></td><td>每秒画出多少帧，画面流畅度</td><td><span class="ok">55–60</span>；30 档预设约 30</td></tr>
+      <tr><td><b>管线 xx ms</b></td><td>数据到电脑 → 画到屏幕上花了多久（不含掌机自己采集编码）</td><td><span class="ok">30–60 ms</span> 正常</td></tr>
+      <tr><td><b>峰值</b></td><td>最近最差的一次有多慢</td><td><span class="ok">100 ms 左右</span>偶发，不用管</td></tr>
+      <tr><td><b>960×640</b></td><td>掌机当前画面尺寸，横竖屏切换会变</td><td>跟掌机屏幕一致即可</td></tr>
+      <tr><td><b>0.5Mbps</b></td><td>当前每秒数据量，画面越复杂越高</td><td>—</td></tr>
+      <tr><td><b>丢包</b></td><td>有多少数据没送到</td><td><span class="ok">应该一直是 0</span>；一直涨 = 线或接口不稳</td></tr>
+      <tr><td><b>音频缓冲</b></td><td>声音的蓄水池深度</td><td><span class="ok">80–170 ms</span>；持续顶到上限 = 声音在落后</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>画面效果长这样</h3>
+  <figure>
+    <img src="img/02-picture.jpg" alt="投屏画面效果">
+    <figcaption>掌机桌面投到 2560×1600 屏幕上的实际效果（左上角那块黑底绿字就是 HUD）。文字边缘干净，说明解码和上屏都没问题。</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 怎么玩 ============ -->
+<section id="play">
+  <h2>怎么玩：鼠标、键盘、手柄</h2>
+
+  <div class="hint warn"><strong>最重要的一句：</strong>用键盘前，<strong>先用鼠标点一下掌机画面</strong>。窗口没拿到焦点时，按键不会传到掌机。</div>
+
+  <div class="grid g2">
+    <div class="card">
+      <h3 style="margin-top:0">鼠标 = 手指</h3>
+      <div class="tbl-wrap"><table>
+        <tbody>
+          <tr><td style="width:150px"><b>左键按下</b></td><td>手指按下（点一下就是点击）</td></tr>
+          <tr><td><b>左键拖动</b></td><td>手指滑动，可以拖列表、划屏幕</td></tr>
+          <tr><td><b>松开</b></td><td>手指抬起</td></tr>
+          <tr><td><b>滚轮</b></td><td>掌机上滚动页面</td></tr>
+          <tr><td><b>双击画面</b></td><td>进入全屏（全屏里双击不会退出，避免误触；退出用 <kbd>Esc</kbd> 或右键菜单）</td></tr>
+        </tbody>
+      </table></div>
+      <p class="dim small">开关在 <b>高级 → 操作设置… → 鼠标当手指</b>，默认是开的。想看着手指点在哪，勾<b>显示触点</b>。</p>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0">键盘</h3>
+      <div class="tbl-wrap"><table>
+        <tbody>
+          <tr><td style="width:150px"><b>方向键 ↑↓←→</b></td><td>掌机方向键（游戏里当十字键）</td></tr>
+          <tr><td><b>字母 / 数字</b></td><td>对应按键，输入时可用</td></tr>
+          <tr><td><b>Enter / 空格 / Tab</b></td><td>确认 / 空格 / 切换</td></tr>
+          <tr><td><b>Esc / Delete</b></td><td>返回类按键</td></tr>
+          <tr><td><kbd>F1</kbd> <kbd>F2</kbd> <kbd>F3</kbd></td><td>返回 / 主页 / 熄屏·亮屏</td></tr>
+          <tr><td><b>不想记按键？</b></td><td>直接点菜单条右侧的 <b>返回 / 主页 / 多任务</b> 三个按钮（效果同上，另外多一个多任务）</td></tr>
+          <tr><td><kbd>F5</kbd></td><td>连接 / 断开</td></tr>
+          <tr><td><kbd>F11</kbd> 或 <kbd>F9</kbd></td><td>进入 / 退出全屏；全屏后按 <kbd>Esc</kbd> 退出，或右键画面弹菜单</td></tr>
+        </tbody>
+      </table></div>
+      <p class="dim small">音量：直接用掌机上的音量键，或在电脑上调系统音量。</p>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3 style="margin-top:0">手柄</h3>
+    <p>两条路，按需选：</p>
+    <ul>
+      <li><b>直接用掌机自己的按键（推荐）</b>：按键在掌机本机生效，不绕电脑，延迟最低。电脑上只看画面就够了。</li>
+      <li><b>手柄直通</b>：<b>高级 → 操作设置… → 手柄直通</b> 勾上，电脑插的 Xbox 类手柄会在掌机那边虚拟成一个原生手柄。适合想把掌机塞在包里、只用电脑手柄玩的情况。</li>
+    </ul>
+    <div class="hint warn small">手柄直通依赖设备端的一项系统能力（虚拟输入设备），<strong>部分机型不认</strong>，这一项还在真机确认中。勾上后游戏里没反应，就退回用掌机按键或键盘。</div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3 style="margin-top:0">让掌机屏幕熄灭、只在电脑上看（省电、少发热）</h3>
+    <p><b>画面 → 让掌机屏幕熄灭省电</b>，或按 <kbd>F3</kbd>。画面照常投过来，掌机自己黑屏。再按一次点亮。</p>
+    <p class="dim small">建议顺手在 <b>高级 → 掌机行为…</b> 里勾上 <b>保持唤醒</b>，免得投屏途中掌机自己睡了。</p>
+  </div>
+</section>
+
+<!-- ============ 参数怎么选 ============ -->
+<section id="tune">
+  <h2>参数怎么选（默认值已经能用，这里只讲"我想要…该改哪个"）</h2>
+
+  <div class="hint"><strong>先知道一件事：</strong><b>画面风格（预设）</b>能解决 80% 的需求。位置：<b>画面 → 画面风格（预设）</b>。完全不想挑就点最上面的 <b>一键推荐</b>。</div>
+
+  <h3>四个预设档</h3>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:130px">档位</th><th>干什么</th><th style="width:230px">适合什么时候</th></tr></thead>
+    <tbody>
+      <tr><td><b>极限低延迟</b></td><td>反应最快，声音也跟手（码率 6Mbps / 60 帧）</td><td>动作、射击、音游，一切讲究手感的游戏</td></tr>
+      <tr><td><b>平衡</b>（默认）</td><td>清楚度和延迟兼顾（10Mbps / 60 帧）</td><td>不知道选哪个就选它</td></tr>
+      <tr><td><b>高清</b></td><td>画面最干净（20Mbps），声音缓冲略大</td><td>看视频、文字多的界面、回合制游戏</td></tr>
+      <tr><td><b>省带宽</b></td><td>数据量最小（3Mbps / 30 帧 / 限边 720）</td><td>接在 USB 集线器上、电脑卡、丢包多时</td></tr>
+    </tbody>
+  </table></div>
+  <p class="dim small">换档后想固定下来：<b>高级 → 把当前参数存回预设</b>。</p>
+
+  <div class="hint warn">
+    <strong>改完要不要重连？</strong>看是哪一组：<br>
+    • <b>显示 / 声音 / 操作</b>（包括新加的“清晰度”滑条）：改完立即生效，不用重连。<br>
+    • <b>画面（编码器 / 码率 / 帧率 / 限边 / 采集方向）</b>：这些是启动时告知掌机的，需要 <b>连接 → 断开当前连接</b> 再重新连接（或按两次 <kbd>F5</kbd>）才生效。
+  </div>
+
+  <h3>画面大小不对、有黑边、人被拉扁</h3>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:170px">选项（画面 → 画面怎么铺满）</th><th>效果</th><th style="width:200px">建议</th></tr></thead>
+    <tbody>
+      <tr><td><b>保持比例（有黑边）</b></td><td>不变形，两边或上下留黑边</td><td><span class="ok">推荐，默认就是它</span></td></tr>
+      <tr><td><b>铺满窗口（会拉伸）</b></td><td>没黑边，但画面被拉横/拉高</td><td>看电影想占满时偶尔用</td></tr>
+      <tr><td><b>1:1 像素（最清晰）</b></td><td>一个像素对一个像素，最锐利但窗口小</td><td>想看真实清晰度、做对比时</td></tr>
+    </tbody>
+  </table></div>
+  <p>顺手勾上 <b>画面 → 窗口自动变成掌机的长宽比</b>，窗口会自动变成掌机的长宽比，黑边就看不到了。</p>
+
+  <h3>声音</h3>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:130px">选项（声音 → 声音设置…）</th><th>调了会怎样</th></tr></thead>
+    <tbody>
+      <tr><td><b>启用</b></td><td>关掉就没声音（画面照常）。想只留画面安静玩时可用</td></tr>
+      <tr><td><b>缓冲 ms</b>（默认 25）</td><td>越小越跟手；有爆音/断断续续就调大；声音落后画面就调小</td></tr>
+      <tr><td><b>偏移 ms</b>（默认 0）</td><td>把声音整体<b>往后推</b>。适用于“声音比画面先到”；只能加延迟，不能提前</td></tr>
+      <tr><td><b>音量 %</b></td><td>电脑这边的输出音量（掌机自己还有一个音量，两边都要够大）</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>颜色发灰、过艳、画面拖影子</h3>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:170px">选项（画面 / 高级 → 显示细节…）</th><th>什么时候改</th></tr></thead>
+    <tbody>
+      <tr><td><b>色彩矩阵</b>（默认 709 有限）</td><td>画面发灰、黑色发白 → 换 <b>601 有限</b> 或 <b>709 全范围</b> 试试，哪个顺眼用哪个</td></tr>
+      <tr><td><b>垂直同步</b>（默认关）</td><td>关掉最跟手；如果横向撕裂明显（快速拖动时画面错开）再勾上</td></tr>
+      <tr><td><b>允许撕裂</b>（默认开）</td><td>与上一项配合，追求低延迟就保持开</td></tr>
+      <tr><td><b>亮度 / 对比度 / 饱和度</b></td><td>纯个人口味，不影响延迟</td></tr>
+      <tr><td><b>清晰度</b>（默认 35）</td><td><strong>觉得画面“发虚”就调这个。</strong>掌机屏幕原生只有 640×960，拉到 2K/4K 大屏上放大后必然偏软，这一项是在显卡里把边缘补锐（实测 60 档边缘对比度 +20%，帧率与延迟不变）。调高了颗粒感会变重，找个顺眼的值就行</td></tr>
+    </tbody>
+  </table></div>
+
+  <figure>
+    <img src="img/03-params.jpg" alt="右侧参数面板">
+    <figcaption>不想开弹窗的话：<b>画面 → 在右边打开全部参数</b> 可以在右边常驻这一排滑块，改起来直观。图为面板上半部分（向下滚动还有显示、设备两组）。</figcaption>
+  </figure>
+
+  <h3>速查：我想要…</h3>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:230px">需求</th><th>改哪里</th></tr></thead>
+    <tbody>
+      <tr><td>更跟手、反应更快</td><td><b>画面 → 画面风格 → 极限低延迟</b>；确认 <b>垂直同步</b> 是关的</td></tr>
+      <tr><td>文字更清楚</td><td>先把 <b>画面 → 清晰度</b> 调到「清晰」或「很强」（立即生效）；风格换 <b>高清</b>；显示方式换 <b>1:1 像素</b>；或把 <b>码率</b> 拉到 15–20 Mbps（高级里，改完重连）</td></tr>
+      <tr><td>画面卡、帧率低</td><td>换 <b>省带宽</b>；换一根线 / 换一个 USB 口；关掉电脑上其他投屏、手机助手类软件</td></tr>
+      <tr><td>声音断断续续</td><td><b>缓冲 ms</b> 调大（如 40）；预设换 <b>平衡</b></td></tr>
+      <tr><td>掌机发烫、耗电快</td><td><b>画面 → 让掌机屏幕熄灭省电</b>（画面照常投，掌机自己黑屏）</td></tr>
+      <tr><td>不想看到黑边</td><td><b>画面 → 窗口自动变成掌机的长宽比</b>，或全屏 <kbd>F11</kbd></td></tr>
+      <tr><td>留一张图 / 测一下延迟</td><td><b>体检 → 保存当前画面截图</b>；<b>体检 → 测一下延迟和帧率</b></td></tr>
+      <tr><td>连不上 / 不知道哪错了</td><td><b>体检 → 一键检查环境</b>，再点 <b>一键修复</b></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- ============ 遇到问题 ============ -->
+<section id="faq">
+  <h2>遇到问题（点开对应现象）</h2>
+
+  <details class="faq"><summary>设备列表里没有掌机</summary><div class="body">
+    <p>按顺序查，绝大多数是前两条：</p>
+    <ol style="padding-left:20px;margin:6px 0">
+      <li><b>USB 调试没开</b> → 回到<a href="#start">第 1 步</a></li>
+      <li><b>掌机上的“允许 USB 调试”弹窗没点</b>（或点错了“取消”）→ 拔掉重插，盯着掌机屏幕</li>
+      <li><b>线是只能充电的线</b> → 换原装线，或换一根能传文件的线</li>
+      <li><b>USB 口供电/接触不稳</b> → 台式机改插机箱后面，不要经 USB 集线器</li>
+      <li>电脑上装了其他手机助手 / 投屏软件，它们会抢同一个通道 → 先把它们完全退出</li>
+    </ol>
+    <p class="dim small">掌机侧确认：下拉通知栏里 USB 用途不是“仅充电”；设置里“USB 调试”开关是亮着的。</p>
+  </div></details>
+
+  <details class="faq"><summary>提示设备“未授权 / unauthorized / offline”</summary><div class="body">
+    <p><b>未授权</b>：掌机上应该有一个“允许 USB 调试吗？”的窗口，没点。勾上“一律允许”再点允许；如果没看到，拔掉线重插一次。</p>
+    <p><b>离线</b>：多半是线或口不稳。换线、换口，或在掌机上把“USB 调试”关了再开，然后重开一次程序（或重新打开「连接」菜单，它会自动重列设备）。</p>
+  </div></details>
+
+  <details class="faq"><summary>连上了但画面是黑的</summary><div class="body">
+    <ul>
+      <li>掌机本身锁屏/熄屏了 → 按掌机电源键亮屏，或按 <kbd>F3</kbd></li>
+      <li>正在放带版权保护的内容（部分视频 App）→ 这是系统限制，<strong>任何投屏工具都只能黑屏</strong>，不是坏了</li>
+      <li>游戗刚启动时短暂黑屏是正常的，等几秒</li>
+      <li>如果一直是黑：断开重连，或把显示方式换成“保持比例”试一下</li>
+    </ul>
+  </div></details>
+
+  <details class="faq"><summary>有画面没声音</summary><div class="body">
+    <ol style="padding-left:20px;margin:6px 0">
+      <li>掌机自己的媒体音量是不是 0（在掌机上按音量＋）</li>
+      <li><b>声音 → 声音设置… → 启用</b> 是不是没勾（或直接点菜单 <b>声音 → 掌机的声音放到电脑</b>）</li>
+      <li>电脑右下角的输出设备选对了没（声音送到另一个耳机/显示器了）</li>
+      <li>重连一次（声音通道是连接时建立的）</li>
+    </ol>
+    <p class="dim small">注：部分 App 的音频不走投屏通道（同样是系统限制）。</p>
+  </div></details>
+
+  <details class="faq"><summary>画面卡顿 / 帧率低 / 鼠标不跟手</summary><div class="body">
+    <ol style="padding-left:20px;margin:6px 0">
+      <li>先看 HUD：<b>丢包</b> 在涨吗？在涨 = 传输不稳 → 换线、换 USB 口，预设换 <b>省带宽</b></li>
+      <li><b>管线</b> 很高（>150ms）？先把掌机里重负载的东面关掉，预设换 <b>极限低延迟</b></li>
+      <li>把 <b>码率</b> 调低（如 6）、或把 <b>限边 px</b> 设为 720（改完要重连）</li>
+      <li>电脑上其他占用显卡/USB 的程序先关（包括另一个投屏工具）</li>
+    </ol>
+    <p class="dim small">想拿到一个客观数字：<b>体检 → 测一下延迟和帧率</b>，结果会写到日志目录。</p>
+  </div></details>
+
+  <details class="faq"><summary>键盘鼠标点了没反应</summary><div class="body">
+    <ul>
+      <li><b>先用鼠标点一下画面</b>，让窗口拿到焦点（最常见原因）</li>
+      <li>确认已连接（底部状态栏写着“已连接 …”）</li>
+      <li>鼠标没反就查 <b>高级 → 操作设置… → 鼠标当手指</b> 是不是被关了</li>
+      <li>只有多指手势（双指缩放）还不支持，单指点击滑动是正常的</li>
+    </ul>
+  </div></details>
+
+  <details class="faq"><summary>转屏后花屏一下</summary><div class="body">
+    <p>正常。横竖屏切换时约 0.5 秒会停在最后一帧，然后自动恢复干净画面，不需要手动处理。</p>
+    <p class="dim small">如果长时间不恢复，<b>画面 → 把掌机屏幕转 90°</b> 再转回来，或断开重连。</p>
+  </div></details>
+
+  <details class="faq"><summary>手柄勾了没反应</summary><div class="body">
+    <p>手柄直通需要掌机系统开放一项虚拟输入设备的能力，<strong>不同机型支持情况不一样，目前还在真机验证阶段</strong>。不认的话有三个可用替代：用掌机自己的按键、用键盘、或把鼠标当手指。</p>
+  </div></details>
+
+  <details class="faq"><summary>想改用无线（WiFi）连接</summary><div class="body">
+    <p><strong>实测结果：无线并不比插线差。</strong>这台机器上 60 帧、丢包 0、延迟 35ms（插线是 52ms）。</p>
+    <p><strong>就一个按钮：</strong>第一次请<strong>插着数据线</strong>，点 <b>连接 → 用无线连接（WiFi）</b>。程序会自己开通、自己读掌机地址、自己连上，然后告诉你“<b>现在可以拔线了</b>”。全程不用输任何数字。</p>
+    <p>以后<strong>只要掌机没重启</strong>，开程序就直接无线连上，线都不用插。</p>
+    <div class="hint small">两个要知道的限制：① <strong>掌机重启后无线会关掉</strong>，要再插线点一次；② 连不上一般不是电脑问题，而是两台设备不在同一个 WiFi。</div>
+    <p class="dim small">不想要无线了：<b>高级 → 不用无线了，切回只用线</b>（可逆，不弄坏掌机）。「高级」里还留了 mDNS 搜索和手输 IP 两条备用路，但注意：<strong>用开通方式做的无线不会被 mDNS 发现</strong>，所以搜索经常是空的，别靠它。</p>
+  </div></details>
+
+  <details class="faq"><summary>反馈问题时要提供什么</summary><div class="body">
+    <p>三样：① 哪一步卡住、看到什么提示；② 掌机型号与系统版本；③ 日志。</p>
+    <p>日志位置（每次运行一个文件）：</p>
+    <div class="copy-row">
+      <code>%LOCALAPPDATA%\MuMuLink\logs</code>
+      <button class="btn" data-copy="%LOCALAPPDATA%\MuMuLink\logs">复制路径</button>
+      <span class="dim small">或在程序里点 <b>体检 → 打开日志文件夹</b></span>
+    </div>
+  </div></details>
+
+  <details class="faq"><summary>怎么卸载</summary><div class="body">
+    <p>直接删掉 MuMuLink 文件夹即可，不写注册表、不留后台服务。想连设置一起清掉，再删这个目录：</p>
+    <div class="copy-row"><code>%LOCALAPPDATA%\MuMuLink</code><button class="btn" data-copy="%LOCALAPPDATA%\MuMuLink">复制路径</button></div>
+  </div></details>
+</section>
+
+<!-- ============ 进阶 ============ -->
+<section id="adv">
+  <h2>进阶（看不懂也没关系，不影响使用）</h2>
+
+  <details><summary>命令行开关</summary><div class="body">
+    <div class="tbl-wrap"><table>
+      <thead><tr><th style="width:210px">开关</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td><code>--auto</code></td><td>启动就自动连上次那台设备</td></tr>
+        <tr><td><code>--device=&lt;序列号&gt;</code></td><td>指定连哪台</td></tr>
+        <tr><td><code>--max</code> / <code>--fullscreen</code></td><td>启动即最大化 / 全屏</td></tr>
+        <tr><td><code>--gamepad</code></td><td>启动即开启手柄直通</td></tr>
+        <tr><td><code>--selftest</code></td><td>无人值守自检（帧率、交互延迟、音频状态）</td></tr>
+        <tr><td><code>--decoder=mf|ffmpeg</code></td><td>指定解码后端（默认 ffmpeg）</td></tr>
+        <tr><td><code>--debug</code></td><td>详细日志，并抓取掌机端日志</td></tr>
+      </tbody>
+    </table></div>
+    <p class="dim small">建个快捷方式，在“目标”后面加上 <code>--auto --max</code>，就是双击即连即全屏。</p>
+  </div></details>
+
+  <details><summary>它是怎么做到的（一句话版）</summary><div class="body">
+    <p>掌机端跑一个开源的编码服务（scrcpy 5.2 的服务组件，普通权限即可，不用 root、不装 App），把屏幕编成 H.265、声音编成 OPUS；通过 USB 走三条通道到电脑；电脑这边是我们自己写的客户端，负责解码、用显卡直接上屏，并把鼠标/键盘/手柄反向送回去。</p>
+    <ul class="dim small">
+      <li>延迟大头在解码环节（实测约 52ms），上屏只花 0.2ms；显卡硬解已验证不会更快，详见项目笔记</li>
+      <li>掌机物理按键不绕电脑，所以手感比键鼠更好</li>
+    </ul>
+  </div></details>
+
+  <details><summary>已知做不到的事</summary><div class="body">
+    <ul>
+      <li>带 DRM 版权保护的界面只能黑屏（系统级限制）</li>
+      <li>多指手势（双指缩放）还没做，目前只有单指</li>
+      <li>视频录制、剪贴板双向同步未完成（截图已有）</li>
+      <li>无线投屏可用但体验不如 USB</li>
+    </ul>
+  </div></details>
+
+  <details><summary>开发版（没拿到发布包的人）怎么跑</summary><div class="body">
+    <p>仓库里自带便携版 .NET SDK，不需要装 Visual Studio。在仓库根目录打开 PowerShell：</p>
+    <pre style="background:#12141a;border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow:auto"><code>$dn = ".\DEV\ins\dotnet\dotnet.exe"
+& $dn build MuMuLink.sln -c Debug -v q --nologo
+& ".\DEV\build\bin\MuMuLink.App\net8.0-windows\MuMuLink.exe" --auto</code></pre>
+    <p class="dim small">源码结构、待办与踩坑记录见仓库里的 <code>README.md</code> 与 <code>DEV/MEMORY.md</code>。</p>
+  </div></details>
+</section>
+
+<footer>
+  <p><strong>MuMuLink</strong> v0.1 · 安卓掌机 → PC 影像终端 · 本页可离线打开，也可直接打印（<span class="tag">Ctrl</span> + <span class="tag">P</span>）。</p>
+  <p class="small">程序本体为自有代码；设备端服务使用开源项目 scrcpy（GPL v3）的 server 组件，仅作为独立进程通过公开协议调用。本页面不联网、不收集任何信息，勾选进度只存在你自己的浏览器里。</p>
+</footer>
+</main>
+
+<div id="lb"><img id="lbImg" alt="放大图"></div>
+
+<script>
+(function(){
+  /* 引导进度 */
+  var KEY='mumulink-guide-v1';
+  var boxes=[].slice.call(document.querySelectorAll('.tick input'));
+  function load(){ try{ return JSON.parse(localStorage.getItem(KEY)||'{}'); }catch(e){ return {}; } }
+  function save(o){ try{ localStorage.setItem(KEY,JSON.stringify(o)); }catch(e){} }
+  function refresh(){
+    var st=load(), n=0;
+    boxes.forEach(function(b){
+      if(st[b.dataset.step]) { b.checked=true; } else { b.checked=false; }
+      if(b.checked){ n++; var el=b.closest('.step'); if(el) el.classList.add('done'); }
+      else { var el=b.closest('.step'); if(el) el.classList.remove('done'); }
+    });
+    var total=boxes.length||1;
+    var bar=document.getElementById('pgBar'), txt=document.getElementById('pgTxt');
+    if(bar) bar.style.width=Math.round(n/total*100)+'%';
+    if(txt) txt.textContent=n+' / '+total+' 步';
+  }
+  boxes.forEach(function(b){
+    b.addEventListener('change',function(){ var st=load(); st[b.dataset.step]=b.checked; save(st); refresh(); });
+  });
+  var rb=document.getElementById('pgReset');
+  if(rb) rb.addEventListener('click',function(){ save({}); refresh(); });
+  refresh();
+
+  /* 图片点击放大 */
+  var lb=document.getElementById('lb'), lbImg=document.getElementById('lbImg');
+  [].slice.call(document.querySelectorAll('figure img')).forEach(function(im){
+    im.addEventListener('click',function(){ lbImg.src=im.src; lb.classList.add('on'); });
+  });
+  lb.addEventListener('click',function(){ lb.classList.remove('on'); lbImg.src=''; });
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') { lb.classList.remove('on'); lbImg.src=''; } });
+
+  /* 目录高亮 */
+  var links=[].slice.call(document.querySelectorAll('nav.toc a'));
+  var secs=links.map(function(a){ return document.querySelector(a.getAttribute('href')); });
+  function spy(){
+    var y=window.scrollY+130, idx=-1;
+    secs.forEach(function(s,i){ if(s && s.offsetTop<=y) idx=i; });
+    links.forEach(function(a,i){ a.classList.toggle('on', i===idx); });
+  }
+  window.addEventListener('scroll',spy,{passive:true}); spy();
+
+  /* 复制按钮 */
+  [].slice.call(document.querySelectorAll('[data-copy]')).forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var t=btn.getAttribute('data-copy');
+      function done(){ var old=btn.textContent; btn.textContent='已复制'; setTimeout(function(){ btn.textContent=old; },1200); }
+      if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done,done); }
+      else {
+        var ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta);
+        ta.select(); try{ document.execCommand('copy'); }catch(e){} document.body.removeChild(ta); done();
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>
