@@ -6,6 +6,8 @@
 
 **安卓掌机 → PC 影像终端**：把掌机画面与声音低延迟投到电脑，并能用电脑反向操作掌机。
 
+<sub>简体中文 | [English](README.en.md)</sub>
+
 </div>
 
 > **直接下载即用（傻瓜包）**：[Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 里的 `MuMuLink-v0.3.5-win-x64.zip`，解压后双击 `MuMuLink.exe` 即可，不用装 .NET、不用装 adb。
