@@ -289,6 +289,53 @@ public sealed class AdbManager
     public bool HasMultipleInternalDisplays(string? serial) => ListDisplays(serial).Count(d => d.Usable) > 1;
 
     /// <summary>
+    /// 查询物理屏幕当前是否真的亮着。注意：scrcpy 用 setDisplayPowerMode 熄屏后，
+    /// dumpsys display 的 state 仍是 ON（实测 Android 13 / AYANEO Pocket MICRO 2），
+    /// 真正的面板电源状态在 dumpsys SurfaceFlinger 的 Displays 列表里（每块屏一段，带 powerMode=）。
+    /// 必须排除 scrcpy 自己建的 virtual 屏（它永远是 powerMode=On，曾导致误判为已亮屏）。
+    /// 用户手动按电源键点亮屏幕时 internal 屏的 powerMode 会变回 On；拿不到状态返回 null。
+    /// displayIndex 是内建屏序号（单屏为 0；多内建屏时按列表顺序取，越界取第一块）。
+    /// </summary>
+    public bool? ScreenPowerOn(string? serial, int displayIndex = 0)
+    {
+        var r = Shell(serial, "dumpsys SurfaceFlinger 2>/dev/null | grep -E '^Display [0-9]+ \\((internal|virtual|external)|powerMode='", 4000);
+        var text = r.StdOut;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            // 个别老系统没有 grep -E 或 SurfaceFlinger 输出格式不同，退回整份 dump
+            var full = Shell(serial, "dumpsys SurfaceFlinger", 5000);
+            text = full.StdOut;
+        }
+        if (string.IsNullOrWhiteSpace(text)) return null;
+
+        var internalModes = new List<string>();
+        var otherModes = new List<string>();
+        string? kind = null;
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("Display ", StringComparison.Ordinal))
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(line, @"^Display \d+ \(([a-z]+)");
+                kind = m.Success ? m.Groups[1].Value : null;
+                continue;
+            }
+            if (!line.StartsWith("powerMode=", StringComparison.Ordinal)) continue;
+            var mode = line.Substring("powerMode=".Length).Trim();
+            if (mode.Length == 0) continue;
+            if (kind == "internal") internalModes.Add(mode);
+            else if (kind != "virtual" && kind != "external") otherModes.Add(mode);
+            kind = null;
+        }
+        string? result = internalModes.Count > 0
+            ? (displayIndex >= 0 && displayIndex < internalModes.Count ? internalModes[displayIndex] : internalModes[0])
+            : otherModes.FirstOrDefault();
+        if (string.IsNullOrEmpty(result)) return null;
+        return result.Equals("On", StringComparison.OrdinalIgnoreCase)
+            || result.Equals("Doze", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// 启动设备端服务进程（阻塞式 adb shell，进程活着代表服务活着）。
     /// 调用方负责读取 stderr 日志并在结束时 Kill。
     /// </summary>

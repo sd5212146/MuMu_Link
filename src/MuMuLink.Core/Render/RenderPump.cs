@@ -46,6 +46,8 @@ public sealed class RenderPump : IDisposable
 
     public long Submits => Interlocked.Read(ref _submits);
     public long Presents => Interlocked.Read(ref _presents);
+    /// <summary>真正 Present 到窗口的输出帧数（开启补帧时是真帧的 2~4 倍）。</summary>
+    public long OutputPresents => _renderer.OutputPresents;
     public long SkippedInvisible => Interlocked.Read(ref _skippedInvisible);
     public long SlowPresents => Interlocked.Read(ref _slowPresent);
 

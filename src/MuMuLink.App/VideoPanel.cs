@@ -22,6 +22,11 @@ public sealed class VideoPanel : Panel
     private readonly Stopwatch _busySw = new();
     private string[] _busySteps = Array.Empty<string>();
     private int _busyStepIndex = -1;
+    // 进度条：_busyTarget<0 表示不确定进度（来回滑），否则 0..1 平滑追过去
+    private double _busyTarget = -1;
+    private double _busyShown;
+    private bool _busyAuto;
+    private Bitmap? _buf;
 
     /// <summary>未连接时在画面区显示的提示。断开后不能只留一张黑屏，得告诉用户下一步点哪。</summary>
     public bool ShowHint { get; set; }
@@ -36,9 +41,10 @@ public sealed class VideoPanel : Panel
 
     public VideoPanel()
     {
+        // 不用 WinForms 自带双缓冲：提示层自己先画到离屏位图再一次性贴上去（单次 blit，不闪）；
+        // 已连上时不擦背景，避免在 GPU 画面上闪一下黑。
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                 ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.ResizeRedraw, true);
+                 ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
         DoubleBuffered = false;
         BackColor = System.Drawing.Color.Black;
         TabStop = true;
@@ -46,34 +52,40 @@ public sealed class VideoPanel : Panel
         ImeMode = ImeMode.Disable;
         _busyTimer.Tick += (_, _) =>
         {
-            if (Busy) Invalidate();
-            else _busyTimer.Stop();
+            if (!Busy) { _busyTimer.Stop(); return; }
+            if (_busyTarget >= 0) _busyShown += (_busyTarget - _busyShown) * 0.18;
+            Invalidate();
         };
     }
 
     // ---------------- 连接等待状态 ----------------
 
-    /// <summary>进入“正在处理”状态：旋转圈 + 标题 + 当前步骤 + 可选步骤清单/备注 + 已等待秒数。</summary>
-    public void SetBusy(string title, string step, string note = "", string[]? steps = null, int stepIndex = -1)
+    /// <summary>进入“正在处理”状态：旋转圈 + 标题 + 当前步骤 + 进度条 + 可选步骤清单/备注 + 已等待秒数。</summary>
+    /// <param name="progress">0..1 确定进度；不传则根据步骤清单自动推，没步骤清单就显示不确定进度条。</param>
+    public void SetBusy(string title, string step, string note = "", string[]? steps = null, int stepIndex = -1,
+                        double progress = -1)
     {
         if (!Busy)
         {
             Busy = true;
             _busySw.Restart();
             _busyTimer.Start();
+            _busyShown = 0;
         }
         BusyTitle = title ?? "";
         BusyStep = step ?? "";
         BusyNote = note ?? "";
         _busySteps = steps ?? Array.Empty<string>();
         _busyStepIndex = stepIndex;
+        if (progress >= 0) { _busyTarget = Math.Clamp(progress, 0, 1); _busyAuto = false; }
+        else { _busyAuto = true; _busyTarget = AutoTarget(); }
         ShowHint = false;
         Invalidate();
     }
 
     /// <summary>只更新当前步骤（不重置已等待时间）。</summary>
     public void UpdateBusy(string? step = null, int? stepIndex = null, string? note = null,
-                           string? title = null, string[]? steps = null)
+                           string? title = null, string[]? steps = null, double? progress = null)
     {
         if (!Busy) return;
         if (step != null) BusyStep = step;
@@ -81,8 +93,15 @@ public sealed class VideoPanel : Panel
         if (note != null) BusyNote = note;
         if (title != null) BusyTitle = title;
         if (steps != null) _busySteps = steps;
+        if (progress.HasValue) { _busyTarget = Math.Clamp(progress.Value, 0, 1); _busyAuto = false; }
+        else if (_busyAuto) _busyTarget = AutoTarget();
         Invalidate();
     }
+
+    private double AutoTarget() =>
+        _busySteps.Length > 0 && _busyStepIndex >= 0
+            ? (_busyStepIndex + 0.5) / _busySteps.Length
+            : -1;
 
     public void ClearBusy()
     {
@@ -93,38 +112,85 @@ public sealed class VideoPanel : Panel
         Invalidate();
     }
 
+    /// <summary>
+    /// 连接成功交给 D3D 接管画面：只清掉“正在连接”状态，不 Invalidate、不擦背景。
+    /// 屏幕上的最后一帧提示会一直留着，直到 GPU 第一帧直接盖上去，中间不会闪黑。
+    /// </summary>
+    public void ClearBusyForVideo()
+    {
+        if (Busy)
+        {
+            Busy = false;
+            _busyTimer.Stop();
+            _busySw.Stop();
+        }
+        ShowHint = false;
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             _busyTimer.Stop();
             _busyTimer.Dispose();
+            _buf?.Dispose();
+            _buf = null;
         }
         base.Dispose(disposing);
     }
 
+    private void EnsureBuffer()
+    {
+        int w = Math.Max(1, ClientSize.Width), h = Math.Max(1, ClientSize.Height);
+        if (_buf == null || _buf.Width != w || _buf.Height != h)
+        {
+            _buf?.Dispose();
+            _buf = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        }
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
-        // 未连接时画个底色 + 提示，其余交给 GPU
-        e.Graphics.Clear(BackColor);
-        if (Busy)
-        {
-            DrawBusy(e.Graphics);
-            return;
-        }
-        if (!ShowHint || HintTitle.Length == 0) return;
+        // 既不在等待也没提示（已连上，画面由 GPU 呈现）：什么都不画，避免把 GPU 画面擦黑
+        if (!Busy && (!ShowHint || HintTitle.Length == 0)) return;
 
+        // 先离屏画完再一次性贴上去：不会出现“先黑一下再出字”的闪烁
+        EnsureBuffer();
+        using (var g = Graphics.FromImage(_buf!))
+        {
+            g.Clear(BackColor);
+            if (Busy) DrawBusy(g);
+            else DrawHint(g);
+        }
+        e.Graphics.DrawImageUnscaled(_buf!, 0, 0);
+    }
+
+    private void DrawHint(Graphics g)
+    {
         int cy = Math.Max(0, ClientSize.Height / 2);
         var r1 = new System.Drawing.Rectangle(0, cy - 52, ClientSize.Width, 36);
         var r2 = new System.Drawing.Rectangle(48, cy - 10, Math.Max(120, ClientSize.Width - 96), 84);
         const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
 
-        TextRenderer.DrawText(e.Graphics, HintTitle, HintTitleFont, r1,
+        TextRenderer.DrawText(g, HintTitle, HintTitleFont, r1,
                               System.Drawing.Color.FromArgb(210, 216, 224), center);
         if (HintLines.Length > 0)
-            TextRenderer.DrawText(e.Graphics, HintLines, HintBodyFont, r2,
+            TextRenderer.DrawText(g, HintLines, HintBodyFont, r2,
                                   System.Drawing.Color.FromArgb(150, 158, 170),
                                   center | TextFormatFlags.WordBreak);
+    }
+
+    private static GraphicsPath RoundRect(RectangleF r, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        if (d <= 0.5f) { path.AddRectangle(r); return path; }
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
     }
 
     private void DrawBusy(Graphics g)
@@ -135,7 +201,7 @@ public sealed class VideoPanel : Panel
 
         bool hasSteps = _busySteps.Length > 0;
         bool hasNote = BusyNote.Length > 0;
-        int blockH = 40 + 10 + 30 + 6 + 26;
+        int blockH = 40 + 10 + 30 + 6 + 26 + 24;   // +24 给进度条
         if (hasNote) blockH += 24;
         if (hasSteps) blockH += 12 + _busySteps.Length * 26;
         blockH += 10 + 20;
@@ -166,6 +232,75 @@ public sealed class VideoPanel : Panel
         TextRenderer.DrawText(g, stepBase + new string('.', dots), BusyStepFont,
                               new Rectangle(20, y, Math.Max(40, w - 40), 26), Theme.Accent, center);
         y += 26;
+
+        // 进度条：确定进度就按百分比平滑推进 + 流光；不确定（没步骤信息）就来回滑
+        const int barH = 8;
+        bool determinate = _busyTarget >= 0;
+        int pctW = determinate ? 44 : 0;
+        int barW = Math.Min(320, Math.Max(120, w - 160 - pctW));
+        int totalW = barW + pctW;
+        int bx = Math.Max(16, cx - totalW / 2);
+        int by = y + 14;
+        var trackRect = new RectangleF(bx, by, barW, barH);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var trackPath = RoundRect(trackRect, barH / 2f))
+        using (var trackBrush = new SolidBrush(Theme.ControlBack))
+            g.FillPath(trackBrush, trackPath);
+        using (var trackClip = RoundRect(trackRect, barH / 2f))
+        {
+            var oldClip = g.Clip;
+            g.SetClip(trackClip, CombineMode.Intersect);
+            if (determinate)
+            {
+                float frac = (float)Math.Clamp(_busyShown, 0.0, 1.0);
+                float fillW = barW * frac;
+                if (fillW >= 2f)
+                {
+                    var fillRect = new RectangleF(bx, by, Math.Max(barH, fillW), barH);
+                    using var fillPath = RoundRect(fillRect, barH / 2f);
+                    using var fillBrush = new LinearGradientBrush(
+                        new RectangleF(bx, by, Math.Max(1f, barW), barH),
+                        Theme.AccentStrong, Theme.Accent, LinearGradientMode.Horizontal);
+                    g.FillPath(fillBrush, fillPath);
+                    // 流光：一道柔和的亮带从左到右扫过已填充部分，表明没卡死
+                    float sx = bx + (float)((ms / 1300.0) % 1.0) * (barW + 90) - 90;
+                    var shineRect = new RectangleF(sx, by, 60, barH);
+                    using var shine = new LinearGradientBrush(shineRect,
+                        System.Drawing.Color.FromArgb(0, 255, 255, 255),
+                        System.Drawing.Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Horizontal);
+                    var blend = new ColorBlend(3)
+                    {
+                        Colors = new[]
+                        {
+                            System.Drawing.Color.FromArgb(0, 255, 255, 255),
+                            System.Drawing.Color.FromArgb(110, 255, 255, 255),
+                            System.Drawing.Color.FromArgb(0, 255, 255, 255),
+                        },
+                        Positions = new[] { 0f, 0.5f, 1f }
+                    };
+                    shine.InterpolationColors = blend;
+                    g.FillRectangle(shine, shineRect);
+                }
+            }
+            else
+            {
+                float segW = barW * 0.32f;
+                float sx = bx + (float)((ms / 1100.0) % 1.0) * (barW + segW) - segW;
+                using var segPath = RoundRect(new RectangleF(sx, by, segW, barH), barH / 2f);
+                using var segBrush = new SolidBrush(Theme.Accent);
+                g.FillPath(segBrush, segPath);
+            }
+            g.Clip = oldClip;
+        }
+        if (determinate)
+        {
+            int pct = (int)Math.Round(Math.Clamp(_busyShown, 0.0, 1.0) * 100);
+            TextRenderer.DrawText(g, pct + "%", BusySmallFont,
+                                  new Rectangle(bx + barW + 8, by - 5, pctW, 18), Theme.TextDim,
+                                  TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+        }
+        g.SmoothingMode = oldSmooth;
+        y += 24;
 
         if (hasNote)
         {

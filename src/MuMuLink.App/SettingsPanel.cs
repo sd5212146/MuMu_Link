@@ -34,8 +34,13 @@ internal sealed class SectionLabel : Label
 public sealed class SettingsPanel : Panel
 {
     private const int ValueW = 56;
-    // 398：面板宽 444，减去左右内边距和可能的竖向滚动条（26）后仍能放下，不会出现横向滚动条
-    private const int RowW = 398;
+    // 行高 32：控件高 26，上下各留 3，行与行之间留 6px 空隙，按钮/下拉不会贴在一起
+    private const int RowH = 32;
+    // 398：右侧面板宽 452，减去左右内边距和可能的竖向滚动条（26）后仍能放下，不会出现横向滚动条；
+    // 弹窗（SettingsForm）会把 RowWidth 调大，免得下拉框/长标签被截断。
+    private int _rowW = 398;
+    /// <summary>每行内容宽度（默认按右侧面板 452 宽算；弹窗里由 SettingsForm 改成列宽 - 46）。</summary>
+    public int RowWidth { get => _rowW; set => _rowW = value; }
 
     private readonly Dictionary<string, Control> _byKey = new();
     private readonly FlowLayoutPanel _flow;
@@ -72,14 +77,17 @@ public sealed class SettingsPanel : Panel
             Text = title,
             AutoSize = false,
             Height = 28,
-            Width = RowW,
+            Width = _rowW,
             Margin = new Padding(0, 10, 0, 3),
         };
         _flow.Controls.Add(head);
 
+        // 固定三列：标签列宽按实际文字实测统一（同列所有分组对齐），输入列撑满，数值列 56
         var t = new TableLayoutPanel
         {
-            Width = RowW,
+            Width = _rowW,
+            ColumnCount = 3,
+            RowCount = 0,
             // 不用 AutoSize（它会把表缩到内容宽度，下拉框就变得很短）：
             // 宽固定 RowW，高由 Row() 按行数设置
             AutoSize = false,
@@ -87,18 +95,20 @@ public sealed class SettingsPanel : Panel
             Padding = new Padding(2, 2, 2, 4),
             Margin = new Padding(0),
         };
-        // 第一列 AutoSize：按最长标签自动定宽，中英文都不会截断
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, _labelColW));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ValueW));
         _flow.Controls.Add(t);
         return t;
     }
 
+    // 各表格统一的标签列宽：新标签更长时全部同步变宽，避免各分组文字/控件错位
+    private float _labelColW = 132f;
+
     private void Row(TableLayoutPanel t, string label, Control input, Label value, string? tip = null)
     {
         int r = t.RowCount;
-        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, RowH));
         var name = new Label
         {
             Text = label,
@@ -109,12 +119,20 @@ public sealed class SettingsPanel : Panel
             Font = Theme.UiFont,
             Margin = new Padding(2, 0, 14, 0),
         };
+        int needW = TextRenderer.MeasureText(label, Theme.UiFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width + 22;
+        if (needW > _labelColW)
+        {
+            _labelColW = needW;
+            foreach (Control c in _flow.Controls)
+                if (c is TableLayoutPanel other && other.ColumnStyles.Count > 0)
+                    other.ColumnStyles[0].Width = _labelColW;
+        }
         t.Controls.Add(name, 0, r);
         input.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         t.Controls.Add(input, 1, r);
-        // 下拉框和按钮右边没有数值要显示，直接横跨两列占满剩余宽度，
+        // 下拉框、按钮、只读状态文字右边没有数值要显示，直接横跨两列占满剩余宽度，
         // 否则文字会被截断成 "H.265（默…"。
-        bool span = input is ComboBox or Button;
+        bool span = input is ComboBox or Button or Label;
         if (span)
         {
             t.SetColumnSpan(input, 2);
@@ -128,7 +146,7 @@ public sealed class SettingsPanel : Panel
             t.Controls.Add(value, 2, r);
         }
         t.RowCount = r + 1;
-        t.Height = t.Padding.Top + t.Padding.Bottom + 32 * t.RowCount;
+        t.Height = t.Padding.Top + t.Padding.Bottom + RowH * t.RowCount;
 
         // 鼠标停上去就用人话解释这一行是干什么的
         if (!string.IsNullOrEmpty(tip))
@@ -163,6 +181,24 @@ public sealed class SettingsPanel : Panel
         control.Anchor = AnchorStyles.Left;
     }
 
+    /// <summary>弹窗里额外加一行只读状态文字（如「正在使用 xxx.dll」），颜色由调用方定。</summary>
+    public Label AddExtraStatus(TableLayoutPanel t, string label, string text, string? tip = null)
+    {
+        var lbl = new Label
+        {
+            Text = text,
+            AutoSize = false,
+            AutoEllipsis = true,
+            ForeColor = Theme.Value,
+            Font = Theme.UiFont,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(0),
+        };
+        Row(t, label, lbl, MakeValue(), tip);
+        t.SetColumnSpan(lbl, 2);
+        return lbl;
+    }
+
     /// <summary>弹窗里额外加一个开关行（不进 _byKey，改完由回调自己处理）。</summary>
     public CheckBox AddExtraCheck(TableLayoutPanel t, string label, bool val, Action<bool> onChanged, string? tip = null)
     {
@@ -184,14 +220,7 @@ public sealed class SettingsPanel : Panel
     /// <summary>弹窗里额外加一个下拉选择行（不进 _byKey，改完由回调自己处理）。</summary>
     public ComboBox AddExtraCombo(TableLayoutPanel t, string label, string[] items, int idx, Action<int> onChanged, string? tip = null)
     {
-        var cmb = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.ControlBack,
-            ForeColor = Theme.Text,
-            Font = Theme.UiFont,
-        };
+        var cmb = Theme.MakeCombo(0);
         cmb.Items.AddRange(items);
         cmb.SelectedIndex = Math.Clamp(idx, 0, items.Length - 1);
         cmb.SelectedIndexChanged += (_, _) => { if (!_suppress) onChanged(cmb.SelectedIndex); };
@@ -269,14 +298,7 @@ public sealed class SettingsPanel : Panel
 
     private void Combo(TableLayoutPanel t, string key, string label, string[] items, int idx, string? tip = null)
     {
-        var cmb = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.ControlBack,
-            ForeColor = Theme.Text,
-            Font = Theme.UiFont,
-        };
+        var cmb = Theme.MakeCombo(0);
         cmb.Items.AddRange(items);
         cmb.SelectedIndex = Math.Clamp(idx, 0, items.Length - 1);
         cmb.SelectedIndexChanged += (_, _) => { if (_suppress) return; Changed?.Invoke(); };
@@ -364,6 +386,18 @@ public sealed class SettingsPanel : Panel
                        "Only used when PC gamepad is on. Larger = less accidental drift, but light pushes may not register."));
         }
 
+        if (want.Contains("显示") || want.Contains("超分"))
+        {
+            // 超分辨率单独成一组标题（显得重要，不搭在「显示」里）；FSR 1.0 唯一可调旋钮是 RCAS 锐度
+            var sf = AddSection(Lang.T("超分辨率（FSR 放大）", "Super resolution (FSR)"));
+            Check(sf, "fsr", Lang.T("开启超分辨率（FSR）", "Enable super resolution (FSR)"), false,
+                Lang.T("把低分辨率画面智能放大到窗口大小，比普通拉伸更清楚、边缘更利（窗口比画面小时不生效）。默认关；「画面→一键设置→画质优先」会自动打开。",
+                       "Upscales the low-res picture to the window with edge-aware scaling (sharper than plain stretching; only active when the window is larger than the source). Off by default; turned on by Picture → Quick presets → Best quality."));
+            Slider(sf, "fsrsharp", Lang.T("超分锐化", "FSR sharpness"), 0, 100, 0.2, 100.0, "0",
+                Lang.T("只在上面的超分开启且窗口比画面大时生效。默认 20 比较自然；觉得边缘不够利就往上加，太高会有白边/颗粒。",
+                       "Only used when Super resolution is on and the window is larger than the source. 20 is natural; raise for crisper edges, too high may ring."));
+        }
+
         if (want.Contains("显示"))
         {
             var s4 = AddSection(Lang.T("显示", "Display"));
@@ -399,8 +433,8 @@ public sealed class SettingsPanel : Panel
                 Lang.T("调到 0 会变成黑白画面。", "0 makes the picture black and white."));
             // 掌机原生 640x960，拉到 2K/4K 屏上会发虚；这一项就是补高频，0 最柔、100 最锐
             Slider(s4, "sharp", Lang.T("清晰度（补锐）", "Sharpness"), 0, 100, 0.35, 100.0, "0",
-                Lang.T("觉得画面“发虚”就往上调，立即生效。调太高颗粒会变重，找个顺眼的值就行。",
-                       "Increase if the picture looks soft (applies instantly). Too high looks grainy."));
+                Lang.T("普通模式下觉得画面“发虚”就往上调，立即生效。调太高颗粒会变重（开了超分后锐化改由上面的「超分锐化」管）。",
+                       "Increase if the picture looks soft (applies instantly). Too high looks grainy. When Super resolution is on, sharpening is controlled by FSR sharpness above instead."));
         }
 
         if (want.Contains("设备"))
@@ -445,7 +479,10 @@ public sealed class SettingsPanel : Panel
             SetSlider("bright", p.Brightness, "0");
             SetSlider("contrast", p.Contrast, "0");
             SetSlider("sat", p.Saturation, "0");
-            SetSlider("sharp", p.Sharpen * 100, "0");
+            // SetSlider 内部会再乘除 divisor（100），这里要传原始 0..1 真值，不能再 ×100（否则永远被钉在 100）
+            SetSlider("sharp", p.Sharpen, "0");
+            SetCheck("fsr", p.FsrEnabled);
+            SetSlider("fsrsharp", p.FsrSharpness, "0");
             SetCheck("stayawake", p.StayAwake);
             SetCheck("poweroff", p.PowerOffOnClose);
             SetCheck("autorc", _cfgAutoReconnect);
@@ -507,6 +544,8 @@ public sealed class SettingsPanel : Panel
         if (Has("contrast")) p.Contrast = (float)TrackVal("contrast");
         if (Has("sat")) p.Saturation = (float)TrackVal("sat");
         if (Has("sharp")) p.Sharpen = (float)TrackVal("sharp");
+        if (Has("fsr")) p.FsrEnabled = CheckVal("fsr");
+        if (Has("fsrsharp")) p.FsrSharpness = (float)TrackVal("fsrsharp");
         if (Has("stayawake")) p.StayAwake = CheckVal("stayawake");
         if (Has("poweroff")) p.PowerOffOnClose = CheckVal("poweroff");
         if (Has("autorc")) AutoReconnectRequested = CheckVal("autorc");

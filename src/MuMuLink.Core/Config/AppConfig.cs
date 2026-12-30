@@ -40,6 +40,10 @@ public sealed class LinkProfile
     public float Saturation { get; set; } = 1f;
     /// <summary>锐化强度 0..1。掌机原生就是 640x960，拉到 2K/4K 屏上必须靠算法补高频才不发虚。</summary>
     public float Sharpen { get; set; } = 0.35f;
+    /// <summary>超分辨率（FSR 1.0：EASU 边缘自适应放大 + RCAS 锐化）：源帧比窗口小时先把画面放大再显示，代替普通双线性拉伸。默认关，「一键设置→画质优先」会打开。</summary>
+    public bool FsrEnabled { get; set; }
+    /// <summary>超分锐化强度 0..1（RCAS，独立于 Sharpen）：映射成 stops = 2×值，默认 0.2 ≈ 0.4。</summary>
+    public float FsrSharpness { get; set; } = 0.2f;
     /// <summary>0=保持比例（黑边） 1=铺满窗口（拉伸） 2=1:1 像素。</summary>
     public int ScaleMode { get; set; }
 
@@ -110,17 +114,32 @@ public sealed class GameBinding
 
 public sealed class AppConfig
 {
-    public LinkProfile Current { get; set; } = new();
+    /// <summary>当前配置：默认使用「极限低延迟」（速度优先）；一键设置画质优先/速度优先会再切。</summary>
+    public LinkProfile Current { get; set; } = PresetFactory.LowLatency();
     public List<LinkProfile> Profiles { get; set; } = new();
     public List<GameBinding> Bindings { get; set; } = new();
 
     public bool AutoConnect { get; set; }
     public bool AutoReconnect { get; set; } = true;
     public bool Hud { get; set; } = true;
-    /// <summary>HUD 位置：0=左上 1=右上 2=左下 3=右下。</summary>
-    public int HudCorner { get; set; } = 0;
+    /// <summary>HUD 位置：0=左上 1=右上 2=左下 3=右下（默认右上角）。</summary>
+    public int HudCorner { get; set; } = 1;
     /// <summary>横竖屏切换时自动把窗口宽度调成与画面同比例。</summary>
     public bool AutoFitWindow { get; set; } = true;
+    /// <summary>连接后自动熄灭掌机屏幕（默认打开）。可在「画面 → 熄灭掌机屏幕」切换。</summary>
+    public bool ScreenOffOnConnect { get; set; } = true;
+
+    // 帧生成（补帧）：在电脑上生成中间帧（默认：关闭；内置光流方案 + 目标 120 帧 / 最高 4x）
+    /// <summary>是否开启帧生成（默认关；「一键设置→画质优先」会打开）。补帧跑在 PC 的 D3D11 上，掌机只负责跑游戏和编码。</summary>
+    public bool LsfgEnabled { get; set; }
+    /// <summary>Lossless.dll 路径（用户自备，不随程序分发）。留空时自动在程序目录和 DEV\tools\lsfg 里找。</summary>
+    public string? LsfgDllPath { get; set; }
+    /// <summary>每个源帧生成几张中间帧：1=2x，2=3x，3=4x（目标帧率为 0 时直接按倍率输出）。</summary>
+    public int LsfgGeneratedFrames { get; set; } = 3;
+    /// <summary>补帧目标帧率上限：0=无上限（按倍率），60/90/120=尽量补到这个帧率就不再往上补。</summary>
+    public int LsfgTargetFps { get; set; } = 120;
+    /// <summary>补帧方案："lossless"=小黄鸭（执行用户自备的 Lossless.dll）/ "builtin"=内置光流补帧（不用任何 DLL）。</summary>
+    public string LsfgMode { get; set; } = "builtin";
     /// <summary>投屏哪块屏幕："auto"=跟着亮屏的那块走（折叠屏合盖投外屏、展开投内屏）；也可固定写 display id（"0" 主屏 / "1" 副屏）。</summary>
     public string ScreenTarget { get; set; } = "auto";
     public bool FullscreenOnConnect { get; set; }
@@ -217,14 +236,18 @@ public sealed class AppConfig
 /// <summary>内置档位。数值按"960x640@60 + USB3 带宽充裕"来定。</summary>
 public static class PresetFactory
 {
+    /// <summary>速度优先（默认）：低码率、低音频缓冲，不补帧不开超分。</summary>
+    public static LinkProfile LowLatency() => new()
+    {
+        Name = "极限低延迟",
+        VideoCodec = VideoCodecName.H265, VideoBitRate = 6_000_000, MaxFps = 60,
+        AudioLatencyMs = 15, AudioMaxBufferMs = 80, VSync = false,
+        FsrEnabled = false,
+    };
+
     public static IEnumerable<LinkProfile> BuiltIn()
     {
-        yield return new LinkProfile
-        {
-            Name = "极限低延迟",
-            VideoCodec = VideoCodecName.H265, VideoBitRate = 6_000_000, MaxFps = 60,
-            AudioLatencyMs = 15, AudioMaxBufferMs = 80, VSync = false,
-        };
+        yield return LowLatency();
         yield return new LinkProfile
         {
             Name = "平衡",
@@ -236,6 +259,7 @@ public static class PresetFactory
             Name = "高清",
             VideoCodec = VideoCodecName.H265, VideoBitRate = 20_000_000, MaxFps = 60,
             AudioLatencyMs = 40, AudioMaxBufferMs = 250, VSync = false,
+            FsrEnabled = true,
         };
         yield return new LinkProfile
         {

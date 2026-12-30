@@ -29,7 +29,7 @@ public sealed class MainForm : Form
 
     // 菜单项（需要动态改文字/勾选状态）
     private ToolStripMenuItem _miConnect = null!, _miDevices = null!, _miAudio = null!,
-                              _miWireless = null!, _miDisconnect = null!;
+                              _miWireless = null!, _miDisconnect = null!, _miScreenOff = null!, _miLsfg = null!, _miFsr = null!;
     // 菜单条右侧的安卓三大金刚键
     private ToolStripButton _btnBack = null!, _btnHome = null!, _btnRecents = null!;
     private readonly Dictionary<ToolStripButton, string> _navGlyphs = new();
@@ -52,6 +52,9 @@ public sealed class MainForm : Form
     private bool _applyingProfile;
     private long _lastStatsLogTs;
     private int _lastSessionW, _lastSessionH;
+    // 实际输出到屏幕的帧率（按 Present 次数算；不开补帧≈源帧率，开启后≈源帧率×倍率）
+    private long _lastOutPresent, _lastOutPresentTs;
+    private double _outFps;
 
     public MainForm(string[] args)
     {
@@ -261,8 +264,11 @@ public sealed class MainForm : Form
             PlaceHud();
         };
 
-        _hud = new Theme.HudPanel { Parent = _video, Visible = false };
-        _hud.BringToFront();
+        _hud = new Theme.HudPanel();
+        _hud.Visible = false;
+        // HUD 是独立的分层小窗口（真半透明）：跟随主窗口移动/缩放/还原画面层时重新定位
+        _video.LocationChanged += (_, _) => PlaceHud();
+        Move += (_, _) => PlaceHud();
 
         _status = new StatusStrip
         {
@@ -426,6 +432,33 @@ public sealed class MainForm : Form
         }
         root.DropDownItems.Add(quick);
 
+        // 熄灭掌机屏幕：默认打开（连接后自动熄屏），点击立即切换并记成下次连接的默认
+        _miScreenOff = new ToolStripMenuItem(Lang.T("熄灭掌机屏幕", "Turn device screen off"))
+        {
+            ForeColor = Theme.Text,
+            CheckOnClick = false,
+            ToolTipText = Lang.T("默认打开：连接后自动熄灭掌机屏幕；点击立即切换，投屏和操作不受影响。",
+                "On by default: turns the device screen off on connect. Click to toggle immediately; mirroring and controls keep working."),
+        };
+        _miScreenOff.Click += (_, _) => SetDeviceScreenOff(!_miScreenOff.Checked, persist: true);
+        root.DropDownItems.Add(_miScreenOff);
+
+        // 帧生成（补帧）：在电脑上用 LSFG 把两张画面之间插上中间帧，默认关；具体目标帧率/倍率在「高级设置」里
+        _miLsfg = Item(Lang.T("帧生成（补帧 2x）", "Frame generation (2x)"), (_, _) => ToggleLsfg());
+        _miLsfg.Checked = _cfg.LsfgEnabled;
+        _miLsfg.ToolTipText = Lang.T(
+            "在电脑上把两张画面之间插上中间帧，30~40 帧的游戏能顺到 60~80 帧（需自备正版 Lossless.dll，即「小黄鸭」Lossless Scaling；开启后延迟会稍微增加一点）",
+            "Generates in-between frames on the PC so 30-40 fps games look like 60-80 fps (needs your own Lossless.dll from Lossless Scaling; adds a little latency)");
+        root.DropDownItems.Add(_miLsfg);
+
+        // 超分辨率（FSR 1.0）：默认关，视口比源大时把低分辨率画面自适应放大到窗口，代替普通拉伸；「画质优先」一键设置会打开
+        _miFsr = Item(Lang.T("超分辨率（FSR）", "Super resolution (FSR)"), (_, _) => ToggleFsr());
+        _miFsr.Checked = _cfg.Current.FsrEnabled;
+        _miFsr.ToolTipText = Lang.T(
+            "把低分辨率画面智能放大到窗口大小，比普通拉伸更清楚、边缘更利（窗口比画面小时自动不启用）。锐化强度在「高级设置」里的「超分锐化」调；默认关，选「一键设置 → 画质优先」会自动打开",
+            "Upscales the low-res picture to the window with edge-aware scaling (only when the window is larger than the source). Sharpening is set by FSR sharpness in Advanced settings; off by default, turned on by Quick presets → Best quality");
+        root.DropDownItems.Add(_miFsr);
+
         // 高级设置：不再套二级菜单，点开就是一个弹窗，画面相关的全部选项都在里面
         var adv = Item(Lang.T("高级设置…", "Advanced settings…"), (_, _) => OpenPictureAdvancedDialog());
         adv.ToolTipText = Lang.T("画面编码、显示效果、掌机分辨率、投屏屏幕、实时数据等，点开一个弹窗全都在里面",
@@ -478,7 +511,7 @@ public sealed class MainForm : Form
             "投屏屏幕：画面 → 高级设置… → 投屏屏幕，折叠机合盖时自动投外屏、展开投内屏，也可固定选一块\n" +
             "设备按键：菜单最右边的 返回 / 主页 / 多任务（F1 = 返回，F2 = 主页）\n" +
             "全屏：F11 或双击画面进入；全屏时 Esc 退出，右键弹出菜单，鼠标推到屏幕最上方也会浮出菜单（移开 3 秒自动收起）\n" +
-            "其他：F3 掌机熄屏，F5 有线连接\n\n" +
+            "其他：F3 掌机熄屏（画面 → 熄灭掌机屏幕，默认连接后自动熄屏），F5 有线连接\n\n" +
             "不知道画面怎么调？先点「画面 → 一键设置」，画质优先 / 速度优先选一个；还不够再进「画面 → 高级设置…」细调。",
             "Mouse: hold left button and drag = tap/swipe; wheel = scroll\n" +
             "Keyboard: click the picture first, then arrow keys, letters, digits, Enter, Esc are sent to the device\n" +
@@ -487,7 +520,7 @@ public sealed class MainForm : Form
             "Mirrored screen: Picture → Advanced settings… → Mirrored screen (foldables follow the lit screen, cover or main; or pin one)\n" +
             "Device keys: Back / Home / Recents at the right of the menu bar (F1 = Back, F2 = Home)\n" +
             "Fullscreen: F11 or double-click to enter; in fullscreen press Esc to exit, right-click for the menu, or move the mouse to the top edge to reveal it (hides after 3s)\n" +
-            "Other: F3 device screen off, F5 connect via USB\n\n" +
+            "Other: F3 toggles device screen (Picture → Turn device screen off, on by default when connecting), F5 connect via USB\n\n" +
             "Not sure what to tune? Try Picture → Quick presets first (Best quality / Lowest latency); for finer control open Picture → Advanced settings…."),
             Lang.T("帮助", "Help"), MessageBoxButtons.OK, MessageBoxIcon.Information)));
 
@@ -679,17 +712,24 @@ public sealed class MainForm : Form
         finally { _applyingProfile = false; }
     }
 
-    /// <summary>画面 → 一键设置：把某个内置预设（高清 / 极限低延迟）整体套用并保存。</summary>
+    /// <summary>画面 → 一键设置：把某个内置预设（高清 / 极限低延迟）整体套用并保存；画质优先同时开帧生成+超分，速度优先两个都关。</summary>
     private void SelectPreset(string name, string label)
     {
         var p = _cfg.GetProfile(name);
+        bool quality = name == "高清";
+        bool lowLatency = name == "极限低延迟";
+        if (quality || lowLatency) p.FsrEnabled = quality;
         _cfg.Current = p;
         ApplyProfileToControls(p);
         ApplyAllSettings();
+        // 一键设置联动帧生成：画质优先开、速度优先关（其余档位不改用户自己的开关）
+        if (quality || lowLatency) SetLsfgEnabled(quality, this);
         SyncMenuChecks();
         SaveSettings();
         _ = EnsureAudioMatchesSessionAsync();
-        Status(Lang.F("已应用「{0}」（编码相关的重新连接后生效）", "Applied \"{0}\" (encoding changes apply after reconnecting)", label));
+        Status(quality
+            ? Lang.F("已应用「{0}」：帧生成和超分已打开（编码相关的重新连接后生效）", "Applied \"{0}\": frame generation and super resolution on (encoding changes apply after reconnecting)", label)
+            : Lang.F("已应用「{0}」（编码相关的重新连接后生效）", "Applied \"{0}\" (encoding changes apply after reconnecting)", label));
     }
 
     // ---------------- 设置弹窗用的内部入口 ----------------
@@ -746,14 +786,44 @@ public sealed class MainForm : Form
         }
     }
 
+    /// <summary>掌机屏幕是否处于「已熄灭」：连接后取实际/最后一次指令状态，未连接时取默认偏好。</summary>
+    internal bool DeviceScreenOff
+    {
+        get => _connected ? !_screenOn : _cfg.ScreenOffOnConnect;
+        set => SetDeviceScreenOff(value, persist: true);
+    }
+
     internal bool DeviceScreenOn
     {
-        get => _screenOn;
-        set
+        get => !DeviceScreenOff;
+        set => DeviceScreenOff = !value;
+    }
+
+    /// <summary>
+    /// 统一切换掌机屏幕亮/灭：发控制消息、同步菜单勾选；persist 时同时把这一选择记成下次连接的默认。
+    /// 硬件上手动点亮屏幕不走这里（由 StartScreenPowerWatch 轮询发现后只改状态，不改默认偏好）。
+    /// </summary>
+    private void SetDeviceScreenOff(bool off, bool persist)
+    {
+        _screenOn = !off;
+        if (persist)
         {
-            _screenOn = value;
-            _session.SetScreenPower(value);
+            _cfg.ScreenOffOnConnect = off;
+            _cfg.Save();
         }
+        if (_connected)
+        {
+            _session.SetScreenPower(!off);
+            Volatile.Write(ref _lastPowerCmdTick, Environment.TickCount64);
+            Status(off ? Lang.T("掌机屏幕已熄灭", "Device screen turned off")
+                       : Lang.T("掌机屏幕已点亮", "Device screen turned on"));
+        }
+        else if (persist)
+        {
+            Status(off ? Lang.T("已开启：连接后自动熄灭掌机屏幕", "On: device screen turns off on connect")
+                       : Lang.T("已关闭：连接后保持掌机屏幕点亮", "Off: device screen stays on when connecting"));
+        }
+        SyncScreenMenuCheck();
     }
 
     internal string ScreenTarget => EffectiveScreenTarget;
@@ -789,6 +859,194 @@ public sealed class MainForm : Form
         ApplyRenderSettings();
         ApplyAudioSettings();
         ApplyGamepadSettings();
+        ApplyLsfgToSession();
+    }
+
+    // ---------------- 帧生成（LSFG 补帧，在 PC 上跑）----------------
+
+    /// <summary>找 Lossless.dll：配置指定 > 程序目录/runtime > 开发目录 DEV\tools\lsfg。</summary>
+    private string? ResolveLsfgDllPath()
+    {
+        var set = _cfg.LsfgDllPath;
+        if (!string.IsNullOrWhiteSpace(set) && File.Exists(set)) return set;
+        var local = AppPaths.FindFirst("Lossless.dll", Path.Combine("runtime", "Lossless.dll"));
+        if (local != null) return local;
+        return AppPaths.FindFirst(
+            Path.Combine("DEV", "tools", "lsfg", "Lossless-3.2.2.dll"),
+            Path.Combine("DEV", "tools", "lsfg", "Lossless.dll"));
+    }
+
+    internal bool LsfgEnabled => _cfg.LsfgEnabled;
+    internal int LsfgTargetFps => _cfg.LsfgTargetFps;
+    internal int LsfgGeneratedFrames => _cfg.LsfgGeneratedFrames;
+    /// <summary>补帧方案："lossless"=小黄鸭（Lossless.dll）/ "builtin"=内置光流（不用小黄鸭）。</summary>
+    internal string LsfgMode => _cfg.LsfgMode == "builtin" ? "builtin" : "lossless";
+
+    private void ApplyLsfgToSession()
+    {
+        string mode = LsfgMode;
+        _session.SetLsfg(_cfg.LsfgEnabled, mode == "builtin" ? null : ResolveLsfgDllPath(),
+            _cfg.LsfgGeneratedFrames, _cfg.LsfgTargetFps, mode);
+    }
+
+    private void ToggleLsfg() => SetLsfgEnabled(!_cfg.LsfgEnabled, this);
+
+    internal void SetLsfgEnabled(bool on, IWin32Window? owner = null)
+    {
+        bool wasOn = _cfg.LsfgEnabled;
+        if (on && LsfgMode != "builtin")
+        {
+            string? dll = ResolveLsfgDllPath();
+            if (dll == null)
+            {
+                using var dlg = new OpenFileDialog
+                {
+                    Title = Lang.T("选择 Lossless.dll（在 Lossless Scaling 的安装目录里）",
+                                   "Select Lossless.dll (from your Lossless Scaling install)"),
+                    Filter = "Lossless.dll|Lossless*.dll|DLL (*.dll)|*.dll",
+                    CheckFileExists = true,
+                };
+                if (dlg.ShowDialog(owner ?? this) != DialogResult.OK) { SyncMenuChecks(); return; }
+                dll = dlg.FileName;
+            }
+            _cfg.LsfgDllPath = dll;
+        }
+        _cfg.LsfgEnabled = on;
+        _cfg.Save();
+        SyncMenuChecks();
+        ApplyLsfgToSession();
+        if (!_connected)
+            Status(on ? Lang.T("帧生成已开，连接后生效", "Frame generation on; applies once connected")
+                     : Lang.T("帧生成已关", "Frame generation off"));
+        else
+            Status(on ? Lang.T($"帧生成已开（{LsfgModeText()}）", $"Frame generation on ({LsfgModeText()})")
+                     : Lang.T("帧生成已关", "Frame generation off"));
+        // 开启时提示一下：画面更顺但延迟会略微增加（用户要求；已经是开的状态就不重复弹）
+        if (on && !wasOn)
+            Notice.Show(owner ?? this,
+                Lang.T(
+                "帧生成已开启。\n\n开启后画面会更流畅，但延迟会稍微增加一点（约 1 帧，手感没原来跟手）；如果更在意低延迟，可以点「画面 → 帧生成」关掉。",
+                "Frame generation is on.\n\nIt makes motion smoother but adds a little latency (about one frame). Turn it off from Picture → Frame generation if lowest latency matters more."),
+                Lang.T("帧生成提示", "Frame generation"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void ToggleFsr() => SetFsrEnabled(!_cfg.Current.FsrEnabled);
+
+    /// <summary>超分辨率（FSR 1.0）开关：写配置、存盘、立即应用到当前会话，并同步菜单勾选与右侧面板。</summary>
+    internal void SetFsrEnabled(bool on)
+    {
+        if (on == _cfg.Current.FsrEnabled) return;
+        _cfg.Current.FsrEnabled = on;
+        _cfg.Save();
+        SyncMenuChecks();
+        if (_settings.Visible) _settings.LoadFrom(_cfg.Current);
+        ApplyRenderSettings();
+        Status(on ? Lang.T("超分辨率（FSR）已开", "Super resolution (FSR) on")
+                  : Lang.T("超分辨率（FSR）已关", "Super resolution (FSR) off"));
+    }
+
+    internal void SetLsfgTargetFps(int fps)
+    {
+        fps = fps is 60 or 90 or 120 ? fps : 0;
+        if (fps == _cfg.LsfgTargetFps) return;
+        _cfg.LsfgTargetFps = fps;
+        _cfg.Save();
+        SyncMenuChecks();
+        ApplyLsfgToSession();
+        Status(fps > 0 ? Lang.T($"补帧目标: {fps} 帧", $"Frame gen target: {fps} fps")
+                       : Lang.T("补帧目标: 无上限（按倍率）", "Frame gen target: unlimited"));
+    }
+
+    internal void SetLsfgFrames(int generatedFrames)
+    {
+        generatedFrames = Math.Clamp(generatedFrames, 1, 3);
+        if (generatedFrames == _cfg.LsfgGeneratedFrames) return;
+        _cfg.LsfgGeneratedFrames = generatedFrames;
+        _cfg.Save();
+        SyncMenuChecks();
+        ApplyLsfgToSession();
+        Status(Lang.T($"补帧倍率: {generatedFrames + 1}x", $"Frame gen multiplier: {generatedFrames + 1}x"));
+    }
+
+    internal void PickLsfgDll(IWin32Window? owner = null)
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = Lang.T("选择 Lossless.dll（在 Lossless Scaling 的安装目录里）",
+                           "Select Lossless.dll (from your Lossless Scaling install)"),
+            Filter = "Lossless.dll|Lossless*.dll|DLL (*.dll)|*.dll",
+            CheckFileExists = true,
+        };
+        if (dlg.ShowDialog(owner ?? this) != DialogResult.OK) return;
+        _cfg.LsfgDllPath = dlg.FileName;
+        _cfg.Save();
+        // 导入 DLL 说明想用「小黄鸭」方案：如果当前是内置方案，顺手切过去
+        bool switched = LsfgMode != "lossless";
+        if (switched)
+        {
+            _cfg.LsfgMode = "lossless";
+            _cfg.Save();
+        }
+        SyncMenuChecks();
+        ApplyLsfgToSession();
+        Status(switched
+            ? Lang.T("已导入 Lossless.dll，补帧方案已切到小黄鸭", "Lossless.dll imported; engine switched to Lossless Scaling")
+            : Lang.T("已导入 Lossless.dll", "Lossless.dll imported"));
+    }
+
+    /// <summary>切换补帧方案：小黄鸭（执行 Lossless.dll）与内置光流补帧（不用 DLL）。</summary>
+    internal void SetLsfgMode(string mode)
+    {
+        mode = mode == "builtin" ? "builtin" : "lossless";
+        if (mode == LsfgMode) return;
+        _cfg.LsfgMode = mode;
+        _cfg.Save();
+        SyncMenuChecks();
+        ApplyLsfgToSession();
+        Status(mode == "builtin"
+            ? Lang.T("补帧方案: 内置（不用小黄鸭）", "Frame gen engine: built-in (no Lossless.dll)")
+            : Lang.T("补帧方案: 小黄鸭（Lossless.dll）", "Frame gen engine: Lossless Scaling (Lossless.dll)"));
+    }
+
+    /// <summary>当前补帧模式：目标帧率优先，无目标时按倍率。</summary>
+    private string LsfgModeText() => _cfg.LsfgTargetFps > 0
+        ? Lang.T($"目标 {_cfg.LsfgTargetFps} 帧", $"target {_cfg.LsfgTargetFps} fps")
+        : Lang.T($"{_cfg.LsfgGeneratedFrames + 1}x", $"{_cfg.LsfgGeneratedFrames + 1}x");
+
+    /// <summary>帧生成当前到底用没用上（给设置弹窗显示）：选的是哪个方案、能否用、是否真的在跑。</summary>
+    internal (string Text, System.Drawing.Color Color) LsfgStatus()
+    {
+        if (!_cfg.LsfgEnabled)
+            return (Lang.T("未开启", "Off"), Theme.TextDim);
+        bool builtin = LsfgMode == "builtin";
+        string mode = LsfgModeText();
+        string file;
+        if (builtin)
+        {
+            file = Lang.T("内置光流补帧", "built-in optical-flow frame gen");
+        }
+        else
+        {
+            string? dll = ResolveLsfgDllPath();
+            if (dll == null)
+                return (Lang.T("已勾选，但找不到 Lossless.dll（小黄鸭）：点下面「选择…」或方案改用「内置」",
+                                "On, but Lossless.dll (Lossless Scaling) not found: use Browse… below or switch the engine to Built-in"),
+                        System.Drawing.Color.FromArgb(235, 175, 80));
+            file = Path.GetFileName(dll);
+        }
+        if (_connected)
+        {
+            if (_session.LsfgActive)
+                return (Lang.T($"正在使用 {file} · {mode}", $"Running with {file} · {mode}"),
+                        System.Drawing.Color.FromArgb(120, 215, 140));
+            string? err = _session.LsfgError;
+            if (!string.IsNullOrEmpty(err))
+                return (Lang.T($"已开启，但补帧没起来：{err}", $"On, but failed: {err}"),
+                        System.Drawing.Color.FromArgb(235, 110, 110));
+            return (Lang.T($"已开启，正在准备 {file} · {mode}…", $"Starting with {file} · {mode}…"), Theme.TextDim);
+        }
+        return (Lang.T($"已开启（连接后生效）· 将使用 {file} · {mode}",
+                        $"On (applies when connected) · will use {file} · {mode}"), Theme.TextDim);
     }
 
     /// <summary>把 PC 手柄直通和键盘当手柄（含布局与键位表）同步到当前会话；没连接时只记设置。</summary>
@@ -838,6 +1096,8 @@ public sealed class MainForm : Form
         var p = _cfg.Current;
         _session.RendererSettings(p.VSync ? false : true, p.ScaleMode, p.ColorMode, p.Brightness, p.Contrast, p.Saturation);
         _session.SetSharpen(p.Sharpen);
+        _session.SetUpscale(p.FsrEnabled);
+        _session.SetFsrSharpness(p.FsrSharpness);
         _session.SetTearing(p.AllowTearing);
     }
 
@@ -904,6 +1164,8 @@ public sealed class MainForm : Form
 
     private bool _switchingScreen;
     private CancellationTokenSource? _screenWatchCts;
+    private CancellationTokenSource? _screenPowerWatchCts;
+    private long _lastPowerCmdTick;
     /// <summary>本次启动的命令行屏幕覆盖（--screen），用户在菜单里改过就作废。</summary>
     private string? _screenCliOverride;
 
@@ -1031,6 +1293,63 @@ public sealed class MainForm : Form
         _screenWatchCts = null;
     }
 
+    /// <summary>
+    /// 轮询掌机物理屏幕到底亮没亮：scrcpy 熄屏后 dumpsys display 的 state 仍是 ON，
+    /// 真正的开关在 SurfaceFlinger 的 powerMode（SurfaceControl.setDisplayPowerMode 改的就是它）。
+    /// 用户手动按电源键点亮屏幕时，这里发现实际状态和本地记录不一致，就同步 _screenOn 和菜单勾选，
+    /// 不覆盖默认偏好；这样再点一次「熄灭掌机屏幕」就能立刻生效（以前要开关两次）。
+    /// </summary>
+    private void StartScreenPowerWatch(string serial)
+    {
+        StopScreenPowerWatch();
+        var cts = new CancellationTokenSource();
+        _screenPowerWatchCts = cts;
+        var ct = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try { await Task.Delay(1200, ct).ConfigureAwait(false); } catch { break; }
+                if (!_connected) continue;
+                // 刚发过熄屏/亮屏指令时 SurfaceFlinger 需要一点时间生效，宽限期内不判
+                if (Environment.TickCount64 - Volatile.Read(ref _lastPowerCmdTick) < 1800) continue;
+                int displayId = 0;
+                try { displayId = _session.Options.DisplayId; } catch { }
+                bool? actual;
+                try { actual = _adb.ScreenPowerOn(serial, displayId); } catch { continue; }
+                if (actual is not bool on || on == _screenOn) continue;
+                // 二次确认，避免面板过渡瞬间误判
+                try { await Task.Delay(400, ct).ConfigureAwait(false); } catch { break; }
+                if (!_connected) continue;
+                if (Environment.TickCount64 - Volatile.Read(ref _lastPowerCmdTick) < 1800) continue;
+                bool? again;
+                try { again = _adb.ScreenPowerOn(serial, displayId); } catch { continue; }
+                if (again != on || on == _screenOn) continue;
+                Logger.I($"掌机屏幕实际状态变化: {(_screenOn ? "亮" : "灭")} -> {(on ? "亮" : "灭")}");
+                if (IsDisposed) break;
+                try
+                {
+                    BeginInvoke(() =>
+                    {
+                        if (!_connected || _screenOn == on) return;
+                        _screenOn = on;
+                        SyncScreenMenuCheck();
+                        Status(on ? Lang.T("掌机屏幕已点亮", "Device screen is on")
+                                  : Lang.T("掌机屏幕已熄灭", "Device screen is off"));
+                    });
+                }
+                catch { break; }
+            }
+        }, ct);
+    }
+
+    private void StopScreenPowerWatch()
+    {
+        try { _screenPowerWatchCts?.Cancel(); } catch { }
+        _screenPowerWatchCts?.Dispose();
+        _screenPowerWatchCts = null;
+    }
+
     private void Status(string s) { if (!IsDisposed) _stMain.Text = s; }
 
     /// <summary>在画面区显示“现在没连上、下一步点哪”，不能只留一张黑屏让人猜。</summary>
@@ -1047,9 +1366,8 @@ public sealed class MainForm : Form
     private void ClearScreenHint()
     {
         if (_video == null) return;
-        _video.ClearBusy();
-        _video.ShowHint = false;
-        _video.Invalidate();
+        // 不重绘、不擦黑：屏幕上的最后一帧提示留着，等 D3D 第一帧直接盖上去
+        _video.ClearBusyForVideo();
     }
 
     /// <summary>没连上时的标准占位提示（断开/连接失败后回到这个）。</summary>
@@ -1060,19 +1378,21 @@ public sealed class MainForm : Form
                    "Plug in the USB cable, then choose Connect → Connect via USB.\nIf Wi-Fi was set up before, choose Connect → Connect over Wi-Fi."));
     }
 
-    /// <summary>画面区显示正在处理：旋转圈 + 标题 + 当前步骤 + 可选步骤清单/备注 + 已等待秒数。</summary>
-    private void BeginBusy(string title, string step, string note = "", string[]? steps = null, int stepIndex = -1)
+    /// <summary>画面区显示正在处理：旋转圈 + 标题 + 当前步骤 + 进度条 + 可选步骤清单/备注 + 已等待秒数。</summary>
+    private void BeginBusy(string title, string step, string note = "", string[]? steps = null, int stepIndex = -1,
+                           double progress = -1)
     {
         if (IsDisposed) return;
-        _video.SetBusy(title, step, note, steps, stepIndex);
+        _video.SetBusy(title, step, note, steps, stepIndex, progress);
         Status(step);
     }
 
     /// <summary>只更新当前步骤（不重置已等待时间）。</summary>
-    private void BusyStep(string step, int? stepIndex = null, string? note = null, string? title = null, string[]? steps = null)
+    private void BusyStep(string step, int? stepIndex = null, string? note = null, string? title = null, string[]? steps = null,
+                          double? progress = null)
     {
         if (IsDisposed) return;
-        _video.UpdateBusy(step, stepIndex, note, title, steps);
+        _video.UpdateBusy(step, stepIndex, note, title, steps, progress);
         Status(step);
     }
 
@@ -1613,9 +1933,13 @@ public sealed class MainForm : Form
                 Lang.T("通常 2~5 秒；首次连接稍慢", "Usually 2-5 seconds (first time is slower)"),
                 new[] { Lang.T("启动掌机端服务", "Starting device service"), Lang.T("打开画面", "Opening the video stream") }, 0);
         }
+        // 画面区“正在启动投屏服务…”底下的进度条：按设备端启动阶段逐步推进（0..1）
+        double[] stageFrac = { 0.08, 0.16, 0.28, 0.42, 0.56, 0.68, 0.78, 0.88, 0.96 };
+        int stage = 0;
         var progress = new Progress<string>(s =>
         {
-            if (_video.Busy) BusyStep(s);
+            double frac = stageFrac[Math.Min(stage++, stageFrac.Length - 1)];
+            if (_video.Busy) BusyStep(s, progress: frac);
             else Status(s);
         });
         try
@@ -1627,21 +1951,39 @@ public sealed class MainForm : Form
                 Logger.I($"投屏屏幕: display {o.DisplayId}（目标={EffectiveScreenTarget}）");
                 return o;
             });
+            ApplyLsfgToSession();
+            _session.SetUpscale(_cfg.Current.FsrEnabled);
+            _session.SetFsrSharpness(_cfg.Current.FsrSharpness);
             await Task.Run(() => _session.StartAsync(dev.Serial, opts, _video.Handle, progress)
                                   .WaitAsync(TimeSpan.FromSeconds(60)));
+            // 先把“正在连接”提示收起来（不擦屏，等第一帧直接盖上去），后面还有停屏等操作
+            ClearScreenHint();
             _connected = true;
             _screenOn = true;
+            _lastPowerCmdTick = 0;
+            if (_cfg.ScreenOffOnConnect)
+            {
+                // 默认打开：连上就把掌机屏幕熄掉（控制消息 type=10），投屏和触控不受影响
+                try
+                {
+                    _screenOn = false;
+                    _session.SetScreenPower(false);
+                    Volatile.Write(ref _lastPowerCmdTick, Environment.TickCount64);
+                }
+                catch (Exception ex) { Logger.W("自动熄灭掌机屏幕失败: " + ex.Message); _screenOn = true; }
+            }
             _cfg.LastDeviceSerial = dev.Serial;
             _cfg.Save();
             Status(Lang.F("已连接 {0}", "Connected to {0}", dev.Model));
-            ClearScreenHint();
             _miDisconnect.Enabled = true;      // 菜单项固定叫“断开连接”，不改文字
             SetNavEnabled(true);
             _hud.Visible = _cfg.Hud;
             _video.Focus();
             _session.NotifyRenderSize(_video.ClientSize.Width, _video.ClientSize.Height);
             ApplyAllSettings();
+            SyncScreenMenuCheck();
             StartScreenWatch(dev.Serial);
+            StartScreenPowerWatch(dev.Serial);
         }
         catch (Exception e)
         {
@@ -1668,6 +2010,7 @@ public sealed class MainForm : Form
     private void Disconnect()
     {
         StopScreenWatch();
+        StopScreenPowerWatch();
         _session.Stop();
         _connected = false;
         _miDisconnect.Enabled = false;
@@ -1686,6 +2029,7 @@ public sealed class MainForm : Form
         BeginInvoke(async () =>
         {
             StopScreenWatch();
+            StopScreenPowerWatch();
             _connected = false;
             _miDisconnect.Enabled = false;
             SetNavEnabled(false);
@@ -1739,16 +2083,47 @@ public sealed class MainForm : Form
         var s = _session.Stats;
         if (!_connected) return;
 
-        _stFps.Text = $"FPS {s.Fps:F0}";
+        // 实际输出帧率：数 Renderer 真正 Present 的次数（开补帧后应≈源帧率×(倍率)）
+        long outp = _session.Pump?.OutputPresents ?? 0;
+        long nowOut = Stopwatch.GetTimestamp();
+        if (outp > 0)
+        {
+            if (_lastOutPresentTs != 0 && nowOut > _lastOutPresentTs && outp >= _lastOutPresent)
+                _outFps = (outp - _lastOutPresent) * (double)Stopwatch.Frequency / (nowOut - _lastOutPresentTs);
+            _lastOutPresent = outp;
+            _lastOutPresentTs = nowOut;
+        }
+        bool lsfgOn = _cfg.LsfgEnabled;
+        int target = _cfg.LsfgTargetFps;
+        double dispFps = lsfgOn && _outFps > 0 ? _outFps : s.Fps;
+
+        _stFps.Text = $"FPS {dispFps:F0}" + (lsfgOn && _session.LsfgActive ? (target > 0 ? $" (→{target})" : $" ({_cfg.LsfgGeneratedFrames + 1}x)") : "");
         _stLat.Text = Lang.F("管线 {0:F1} ms", "Pipeline {0:F1} ms", s.PipelineMs);
         _stRes.Text = $"{_session.Client.FrameWidth}×{_session.Client.FrameHeight}";
         _stBackend.Text = $"{_session.Client.ActiveVideoCodecName} / {_session.DecoderName}";
 
         if (_cfg.Hud)
         {
-            _hud.SetData(s.Fps, s.PipelineMs, s.PipelineMaxMs, s.DecodeMs, s.RenderMs, s.BitrateMbps,
+            // 把当前参数设置也叠到 HUD 上：补帧方案/目标 与 编码/码率/清晰度/显示方式
+            string fgInfo = !_cfg.LsfgEnabled
+                ? Lang.T("补帧 关", "Frame gen off")
+                : Lang.T($"补帧 {(LsfgMode == "builtin" ? "内置" : "小黄鸭")} · {LsfgModeText()} · 最高 {_cfg.LsfgGeneratedFrames + 1}x",
+                         $"Frame gen {(LsfgMode == "builtin" ? "built-in" : "Lossless")} · {LsfgModeText()} · max {_cfg.LsfgGeneratedFrames + 1}x")
+                  + (_session.LsfgActive ? "" : Lang.T("（未生效）", " (inactive)"));
+            string scaleTxt = _cfg.Current.ScaleMode switch
+            {
+                1 => Lang.T("铺满", "Stretch"),
+                2 => "1:1",
+                _ => Lang.T("保持比例", "Fit"),
+            };
+            string cfgInfo = Lang.F("编码 {0} · {1:0.#}M · 限{2}帧 · 清晰{3:0}% · {4}",
+                "Video {0} · {1:0.#}M · cap {2}fps · sharp {3:0}% · {4}",
+                _session.Client.ActiveVideoCodecName, _cfg.Current.VideoBitRate / 1_000_000.0,
+                _cfg.Current.MaxFps, _cfg.Current.Sharpen * 100, scaleTxt)
+                + (_cfg.Current.FsrEnabled ? Lang.T(" · 超分", " · FSR") : "");
+            _hud.SetData(dispFps, s.PipelineMs, s.PipelineMaxMs, s.DecodeMs, s.RenderMs, s.BitrateMbps,
                          s.DroppedPackets, _session.Audio.BufferedMs,
-                         _session.Client.FrameWidth, _session.Client.FrameHeight);
+                         _session.Client.FrameWidth, _session.Client.FrameHeight, fgInfo, cfgInfo);
             _hud.Visible = true;
             PlaceHud();
         }
@@ -1760,7 +2135,7 @@ public sealed class MainForm : Form
         {
             _lastStatsLogTs = now;
             var pump = _session.Pump;
-            Logger.I($"STATS fps={s.Fps:F1} dfps={s.DecodeFps:F1} pipeline={s.PipelineMs:F1}ms peak={s.PipelineMaxMs:F1}ms " +
+            Logger.I($"STATS fps={s.Fps:F1} outfps={_outFps:F1} outp={outp} lsfg={(lsfgOn ? _cfg.LsfgGeneratedFrames + 1 : 0)} target={target} dfps={s.DecodeFps:F1} pipeline={s.PipelineMs:F1}ms peak={s.PipelineMaxMs:F1}ms " +
                      $"decode={s.DecodeMs:F1}ms(dmax={s.DecodeMaxMs:F1}) render={s.RenderMs:F1}ms(rmax={s.RenderMaxMs:F1}) dec={_session.DecoderName} " +
                      $"bitrate={s.BitrateMbps:F2}Mbps drop={s.DroppedPackets} audioBuf={_session.Audio.BufferedMs}ms " +
                      $"audioUnder={_session.Audio.Underruns} res={_session.Client.FrameWidth}x{_session.Client.FrameHeight}" +
@@ -1771,20 +2146,37 @@ public sealed class MainForm : Form
     /// <summary>把 HUD 摆到用户选的角落，并避开菜单条遮挡。</summary>
     private void PlaceHud()
     {
-        if (_hud == null || _video == null) return;
+        if (_hud == null || _video == null || !IsHandleCreated || !_video.IsHandleCreated) return;
         const int margin = 10;
         int w = _hud.Width, h = _hud.Height;
         int pw = Math.Max(1, _video.ClientSize.Width);
         int ph = Math.Max(1, _video.ClientSize.Height);
         int x = (_cfg.HudCorner == 1 || _cfg.HudCorner == 3) ? pw - w - margin : margin;
         int y = (_cfg.HudCorner == 2 || _cfg.HudCorner == 3) ? ph - h - margin : margin;
-        _hud.Location = new Point(Math.Max(margin, x), Math.Max(margin, y));
+        // HUD 是独立的顶层透明小窗口，位置要换算成屏幕坐标（相对画面区左上角）
+        var origin = _video.PointToScreen(Point.Empty);
+        _hud.Location = new Point(origin.X + Math.Max(margin, x), origin.Y + Math.Max(margin, y));
     }
 
-    /// <summary>同步菜单上「使用设备声音」的勾选（其余开关都在设置弹窗里）。</summary>
+    /// <summary>同步菜单上「使用设备声音」「熄灭掌机屏幕」的勾选（其余开关都在设置弹窗里）。</summary>
     private void SyncMenuChecks()
     {
         if (_miAudio != null) _miAudio.Checked = _cfg.Current.AudioEnabled;
+        if (_miLsfg != null)
+        {
+            _miLsfg.Checked = _cfg.LsfgEnabled;
+            _miLsfg.Text = _cfg.LsfgTargetFps > 0
+                ? Lang.T($"帧生成（目标 {_cfg.LsfgTargetFps} 帧）", $"Frame generation (target {_cfg.LsfgTargetFps} fps)")
+                : Lang.T($"帧生成（补帧 {_cfg.LsfgGeneratedFrames + 1}x）", $"Frame generation ({_cfg.LsfgGeneratedFrames + 1}x)");
+        }
+        if (_miFsr != null) _miFsr.Checked = _cfg.Current.FsrEnabled;
+        SyncScreenMenuCheck();
+    }
+
+    /// <summary>菜单里「熄灭掌机屏幕」：连接后显示实际状态，未连接时显示默认偏好。</summary>
+    private void SyncScreenMenuCheck()
+    {
+        if (_miScreenOff != null) _miScreenOff.Checked = _connected ? !_screenOn : _cfg.ScreenOffOnConnect;
     }
 
     // ---------------- 全屏 ----------------
@@ -2142,7 +2534,7 @@ public sealed class MainForm : Form
         if (e.KeyCode == Keys.Escape && _fullscreen) { ToggleFullscreen(); e.Handled = true; return; }
         if (e.KeyCode == Keys.F1) { _session.SendKey(ControlMsg.ActionDown, AndroidKey.Back); return; }
         if (e.KeyCode == Keys.F2) { _session.SendKey(ControlMsg.ActionDown, AndroidKey.Home); return; }
-        if (e.KeyCode == Keys.F3) { _session.SetScreenPower(_screenOn = !_screenOn); return; }
+        if (e.KeyCode == Keys.F3) { SetDeviceScreenOff(_screenOn, persist: false); return; }
         if (!_connected) return;
 
         // 键盘当手柄：绑定了手柄键的按键只发给虚拟手柄，不再当安卓按键发
@@ -2164,13 +2556,17 @@ public sealed class MainForm : Form
     {
         base.OnShown(e);
         Theme.DarkTitleBar(this);
+        // HUD 小窗口归属主窗口：始终压在投屏画面之上、主窗口最小化时一起隐藏
+        try { _hud.Owner = this; PlaceHud(); } catch { }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         try { SaveSettings(); } catch { }
+        try { StopScreenWatch(); StopScreenPowerWatch(); } catch { }
         try { _uiTimer.Stop(); _session.Dispose(); } catch { }
         try { _videoCtx?.Dispose(); _videoCtx = null; } catch { }
+        try { _hud?.Close(); } catch { }
         base.OnFormClosing(e);
     }
 }

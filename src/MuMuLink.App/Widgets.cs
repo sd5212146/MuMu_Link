@@ -445,7 +445,8 @@ internal static class ServicePrompt
 /// </summary>
 internal abstract class SettingsForm : Form
 {
-    protected const int ColumnW = 444;
+    // 520：单列宽一点，长标签（如「超分辨率（FSR）」）和下拉选项（如「跟随掌机自动旋转」）不再被截断
+    protected const int ColumnW = 520;
     private const int BottomH = 54;
     protected readonly SettingsPanel View;
     private readonly SettingsPanel[] _cols;
@@ -524,7 +525,7 @@ internal abstract class SettingsForm : Form
         for (int i = 0; i < columns; i++)
         {
             // Margin 必须为 0：默认 3px 会把单元格挤小，导致每列出现横向/竖向滚动条
-            var p = new SettingsPanel { Dock = DockStyle.Fill, Width = ColumnW, Margin = new Padding(0) };
+            var p = new SettingsPanel { Dock = DockStyle.Fill, Width = ColumnW, RowWidth = ColumnW - 46, Margin = new Padding(0) };
             // 两列之间画一条细分隔线（只能画在子控件自己身上，父容器会被子控件盖住）
             if (i > 0) p.Paint += (_, e) =>
             {

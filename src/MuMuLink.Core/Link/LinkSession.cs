@@ -148,6 +148,15 @@ public sealed class LinkSession : IDisposable
     private int _renderW, _renderH;
     private bool _needKeyframe = true;
     private int _skippedUntilKey;
+    // 补帧设置：先记下来，连上（渲染器建好）时应用；连接中改则立即透传
+    private bool _lsfgEnabled;
+    private string? _lsfgDllPath;
+    private string _lsfgMode = "lossless";
+    private int _lsfgFrames = 1;
+    private int _lsfgTargetFps;
+    // 超分辨率（FSR）开关：同补帧，先记住，渲染器建好时应用
+    private bool _upscaleEnabled = false;
+    private float _fsrSharpness = 0.2f;
 
     public ScrcpyClient Client { get; }
     public LinkStats Stats { get; } = new();
@@ -191,14 +200,21 @@ public sealed class LinkSession : IDisposable
             _pcState = default;
         }
 
+        // 先连好设备端服务，再建 D3D 交换链：连接期间的黑色/文字提示全由 GDI 画，
+        // 不让交换链和提示层抢同一个 HWND（之前两边轮流上屏，整个等待页面会闪）。
+        await Client.StartAsync(serial, options, progress, ct).ConfigureAwait(false);
+        if (ct.IsCancellationRequested || !Client.IsRunning) return;
+
         // 交换链必须按窗口当前真实尺寸建立：用固定小尺寸建、之后再不 Resize 的话，
         // DXGI 会把小块后台缓冲拉伸填满窗口，画面既变形又显示不全。
         var (cw, ch) = ClientSizeOf(hwnd);
         _renderer = new D3D11Renderer(hwnd, cw, ch);
+        ApplyLsfgToRenderer(_renderer);
+        _renderer.UpscaleEnabled = _upscaleEnabled;
+        _renderer.FsrSharpness = _fsrSharpness;
         _pump = new RenderPump(_renderer, hwnd) { OnPresented = OnPresented };
         if (_renderW > 0 && _renderH > 0) _pump.Resize(_renderW, _renderH);
 
-        await Client.StartAsync(serial, options, progress, ct).ConfigureAwait(false);
         _ = Task.Run(() => SyncDeviceClockAsync(serial, ct), ct);
         Connected?.Invoke();
     }
@@ -369,6 +385,33 @@ public sealed class LinkSession : IDisposable
 
     public void SetTearing(bool allow) => _renderer?.SetTearing(allow);
 
+    /// <summary>补帧在渲染器里是否真的在跑（给界面显示状态用）。</summary>
+    public bool LsfgActive => _renderer?.LsfgActive ?? false;
+    /// <summary>补帧没起来的原因；正常为 null。</summary>
+    public string? LsfgError => _renderer?.LsfgError;
+
+    /// <summary>补帧设置（在 PC 的 D3D11 上生成中间帧）：连接中改立即生效，未连接则连上时应用。
+    /// targetFps=0 表示无上限（按倍率），60/90/120 表示补到这个帧率就不再往上补。</summary>
+    public void SetLsfg(bool enabled, string? dllPath, int generatedFrames = 1, int targetFps = 0, string mode = "lossless")
+    {
+        _lsfgEnabled = enabled;
+        _lsfgDllPath = dllPath;
+        _lsfgMode = mode == "builtin" ? "builtin" : "lossless";
+        _lsfgFrames = Math.Clamp(generatedFrames, 1, 3);
+        _lsfgTargetFps = targetFps;
+        var r = _renderer;
+        if (r != null) ApplyLsfgToRenderer(r);
+    }
+
+    private void ApplyLsfgToRenderer(D3D11Renderer r)
+    {
+        r.LsfgGeneratedFrames = _lsfgFrames;
+        r.LsfgTargetFps = _lsfgTargetFps;
+        r.LsfgMode = _lsfgMode;
+        r.LsfgDllPath = _lsfgDllPath;
+        r.LsfgEnabled = _lsfgEnabled && (_lsfgMode == "builtin" || !string.IsNullOrEmpty(_lsfgDllPath));
+    }
+
     public bool RendererSettings(bool vsync, int scaleMode, int colorMode, float brightness, float contrast, float saturation)
     {
         var r = _renderer;
@@ -388,6 +431,25 @@ public sealed class LinkSession : IDisposable
         var r = _renderer;
         if (r != null) r.Sharpen = Math.Clamp(sharpen, 0f, 1f);
     }
+
+    /// <summary>超分辨率（FSR 1.0）开关：连接中改立即生效，未连接则连上时应用。</summary>
+    public void SetUpscale(bool enabled)
+    {
+        _upscaleEnabled = enabled;
+        var r = _renderer;
+        if (r != null) r.UpscaleEnabled = enabled;
+    }
+
+    /// <summary>超分辨率（FSR）锐化强度 0..1（映射 RCAS stops = 2×值），独立于普通“清晰度”锐化。</summary>
+    public void SetFsrSharpness(float sharpness)
+    {
+        _fsrSharpness = Math.Clamp(sharpness, 0f, 1f);
+        var r = _renderer;
+        if (r != null) r.FsrSharpness = _fsrSharpness;
+    }
+
+    /// <summary>超分辨率开关是否生效（给界面显示状态用）。</summary>
+    public bool UpscaleActive => _renderer?.UpscaleActive ?? false;
 
     /// <summary>把窗口坐标换算成视频像素坐标；不在画面内返回 false。</summary>
     public bool MapClientPoint(int px, int py, int clientW, int clientH, out int vx, out int vy)

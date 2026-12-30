@@ -7,7 +7,7 @@ namespace MuMuLink.App;
 /// </summary>
 internal sealed class PictureAdvancedDialog : SettingsForm
 {
-    public PictureAdvancedDialog(MainForm main) : base(
+    public PictureAdvancedDialog(MainForm main) : base( 
         Lang.T("画面高级设置", "Picture advanced settings"),
         Lang.T("画面编码、显示效果、投屏屏幕和其他画面选项都在这里（编码相关改完要重新连接才生效）。",
                "Video encoding, display, mirrored screen and other picture options (encoding changes apply after reconnecting)."),
@@ -20,8 +20,75 @@ internal sealed class PictureAdvancedDialog : SettingsForm
         View.LoadFrom(cfg.Current);
         View.Changed += () => main.ApplyFromSettingsDialog(View);
 
-        // ---- 右列：窗口与浮层 / 投屏与掌机 ----
+        // ---- 右列：帧生成（补帧，在 PC 上做）/ 窗口与浮层 / 投屏与掌机 ----
         var right = Col(1);
+
+        var sFg = right.AddSection(Lang.T("帧生成（补帧，在电脑上做）", "Frame generation (on the PC)"));
+        bool fgSync = false;
+        var fgCheck = right.AddExtraCheck(sFg, Lang.T("开启帧生成", "Enable frame generation"),
+            main.LsfgEnabled, v => { if (!fgSync) main.SetLsfgEnabled(v, this); },
+            Lang.T("在电脑上把两张画面之间插上中间帧，让 30~40 帧的游戏更顺（开启后延迟会稍微增加一点）；可选「小黄鸭」（需要自备正版 Lossless.dll，程序不附带）或「内置」光流补帧（不用装任何东西）。",
+                   "Generates in-between frames on the PC so 30-40 fps games look smoother (adds a little latency); pick Lossless Scaling (needs your own Lossless.dll, not bundled) or the built-in optical-flow engine (no extra files)."));
+        var fgStatus = right.AddExtraStatus(sFg, Lang.T("当前状态", "Status"), "",
+            Lang.T("实时显示补帧到底用没用上：未开启 / 找不到小黄鸭的 Lossless.dll / 已开启但连上才生效 / 正在使用哪个方案和模式。",
+                   "Shows whether frame generation is really active: off / Lossless.dll missing / on but waiting for connection / which engine and mode is in use."));
+        string[] fgModeItems =
+        {
+            Lang.T("小黄鸭（Lossless.dll）", "Lossless Scaling (Lossless.dll)"),
+            Lang.T("内置（不用小黄鸭）", "Built-in (no Lossless.dll)"),
+        };
+        var fgModeCombo = right.AddExtraCombo(sFg, Lang.T("补帧方案", "Engine"), fgModeItems,
+            main.LsfgMode == "builtin" ? 1 : 0, i => { if (!fgSync) main.SetLsfgMode(i == 1 ? "builtin" : "lossless"); },
+            Lang.T("小黄鸭：执行你自备的 Lossless.dll，画质最好；内置：程序自带的光流补帧，不用装/找任何 DLL，画质略逊一点但开箱即用（NVIDIA / AMD / Intel 显卡都能跑）。",
+                   "Lossless Scaling: runs your own Lossless.dll for best quality; Built-in: bundled optical-flow frame gen, no DLL required, slightly lower quality, works on NVIDIA / AMD / Intel GPUs."));
+        // 导入小黄鸭 DLL：放在方案选择下面，一眼能看到
+        var dllBtn = Theme.MakeButton(Lang.T("导入 Lossless.dll…", "Import Lossless.dll…"), 170);
+        dllBtn.Click += (_, _) => main.PickLsfgDll(this);
+        right.AddActionRow(sFg, Lang.T("小黄鸭 DLL", "Lossless.dll"), dllBtn,
+            Lang.T("点按钮导入你自己电脑上 Lossless Scaling（小黄鸭）安装目录里的 Lossless.dll；导入后会自动把方案切到小黄鸭。留空时程序也会自动在程序目录和开发目录里找。",
+                   "Click to import the Lossless.dll from your own Lossless Scaling installation; importing also switches the engine to Lossless Scaling. When empty the app looks in its own folder and the DEV folder."));
+        string[] fpsItems =
+        {
+            Lang.T("无上限（按倍率）", "Unlimited (by multiplier)"),
+            Lang.T("60 帧", "60 fps"), Lang.T("90 帧", "90 fps"), Lang.T("120 帧", "120 fps"),
+        };
+        int fpsIdx = main.LsfgTargetFps switch { 60 => 1, 90 => 2, 120 => 3, _ => 0 };
+        right.AddExtraCombo(sFg, Lang.T("目标帧率", "Target frame rate"), fpsItems, fpsIdx,
+            i => main.SetLsfgTargetFps(i switch { 1 => 60, 2 => 90, 3 => 120, _ => 0 }),
+            Lang.T("补到这么多帧就不再往上补，电脑屏幕 60Hz 选 60 就够，120Hz 可以选 120；选「无上限」就按下面的倍率一直补。",
+                   "Stops adding frames once this rate is reached; match your monitor's refresh rate. Unlimited follows the multiplier below."));
+        string[] mulItems = { "2x", "3x", "4x" };
+        right.AddExtraCombo(sFg, Lang.T("补帧倍率", "Multiplier"), mulItems,
+            Math.Clamp(main.LsfgGeneratedFrames, 1, 3) - 1, i => main.SetLsfgFrames(i + 1),
+            Lang.T("「无上限」时的输出倍率（2x=源帧数乘二）；目标帧率模式下是最多能补到几倍。倍率越高越吃显卡。",
+                   "Output multiplier when unlimited (2x = double the source rate); in target mode it caps how many frames may be added. Higher costs more GPU."));
+
+        // 状态文字实时刷新（连接状态、补帧是否真的跑起来变了都要看得见）
+        void RefreshFgStatus()
+        {
+            // 菜单或别处改了开关/方案时，勾选框与下拉也跟着变
+            if (fgCheck.Checked != main.LsfgEnabled)
+            {
+                fgSync = true;
+                fgCheck.Checked = main.LsfgEnabled;
+                fgSync = false;
+            }
+            int wantMode = main.LsfgMode == "builtin" ? 1 : 0;
+            if (fgModeCombo.SelectedIndex != wantMode)
+            {
+                fgSync = true;
+                fgModeCombo.SelectedIndex = wantMode;
+                fgSync = false;
+            }
+            var (txt, color) = main.LsfgStatus();
+            fgStatus.Text = txt;
+            fgStatus.ForeColor = color;
+        }
+        RefreshFgStatus();
+        var fgTimer = new System.Windows.Forms.Timer { Interval = 700 };
+        fgTimer.Tick += (_, _) => RefreshFgStatus();
+        fgTimer.Start();
+        FormClosed += (_, _) => { fgTimer.Stop(); fgTimer.Dispose(); };
 
         var s3 = right.AddSection(Lang.T("窗口与浮层", "Window & overlays"));
         right.AddExtraCheck(s3, Lang.T("窗口自动贴合画面", "Auto-fit window to picture"),
