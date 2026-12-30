@@ -10,11 +10,15 @@
 
 </div>
 
-> **直接下载即用（傻瓜包）**：[Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 里的 `MuMuLink-v0.3.5-win-x64.zip`，解压后双击 `MuMuLink.exe` 即可，不用装 .NET、不用装 adb。
+> **直接下载即用（傻瓜包）**：[Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 里的 `MuMuLink-v0.5.1-win-x64.zip`，解压后双击 `MuMuLink.exe` 即可，不用装 .NET、不用装 adb。
 >
 > **帧生成插件（单独 ZIP）**：同页附件 `MuMuLink-LSFG-Lossless-3.2.2.zip` 是程序当前用到的补帧着色器 DLL（`Lossless.dll`）；想用「帧生成 → 小黄鸭」方案时把它解压到 `MuMuLink.exe` 旁边（或 `runtime\` 里）即可，程序会自动识别。不需要补帧可不下载。
 >
+> **Switch 投屏插件（单独 ZIP，第三方）**：同页附件 `MuMuLink-SysDVR-v6.3.zip` 是给破解版 Switch 用的 SysDVR（原作者 exelix11，GPL-2.0，**不是本项目写的**，只是转载打包方便使用）。不投 Switch 可不下载。
+>
 > **图文操作指南**：[`docs/guide.html`](docs/guide.html) —— 双击即可离线打开的单页指南（三步上手 / 界面认识 / 参数怎么选 / 常见问题排查 / 可打印）。
+>
+> **Switch 投屏教程**：[`docs/Switch-SysDVR.md`](docs/Switch-SysDVR.md) —— 破解版 Switch（SysDVR）从 Switch 上设置到电脑连接，一页看完。
 >
 > **发帖用的功能说明长图**：[`docs/img/promo.png`](docs/img/promo.png)（源文件 `docs/promo.html`）。里面的游戏画面全部是「在电脑上跑 MuMuLink 玩掌机游戏」时的程序窗口实拍。
 
@@ -59,11 +63,12 @@
 - 想更清晰或更流畅：在「画面 → 高级设置… → 掌机输出分辨率…」里直接改**掌机自己的分辨率**（1.5 倍 / 2 倍 / 低配 / 自定义），随时一键「恢复原始」
 - 折叠屏 / 翻盖机也能用：在「画面 → 高级设置… → 投屏屏幕」选**自动**（哪块屏亮就投哪块，合盖投外屏、展开投内屏，翻盖自动切换），也可以手动固定投内屏或外屏
 - 掌机自己的物理按键照常可用——按键不绕道电脑，延迟最低
+- 破解版 Switch 也能投：顶部菜单「连接 → 连接 Switch」，通过第三方 SysDVR（网络模式）把 Switch 游戏画面（720p30）和声音投到电脑；弹窗里带 11 步图文教程，详见 [`docs/Switch-SysDVR.md`](docs/Switch-SysDVR.md)
 - 不需要 root，不需要在掌机上安装任何 App
 
 ## 下载即用（傻瓜包）
 
-1. 打开 [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 下载 `MuMuLink-v0.3.5-win-x64.zip`（约 69 MB），整个解压到任意文件夹（例如 `D:\MuMuLink\`）
+1. 打开 [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 下载 `MuMuLink-v0.5.1-win-x64.zip`（约 69 MB），整个解压到任意文件夹（例如 `D:\MuMuLink\`）
 2. 掌机：打开「开发者选项 → USB 调试」，用数据线连电脑，在掌机弹窗里点「允许」
 3. 双击 `MuMuLink.exe` → 顶部菜单「连接 → 有线连接」
 
@@ -122,7 +127,8 @@ dotnet build MuMuLink.sln -c Debug -v q --nologo
 | 按键设置里绑定的键（默认 `J`=A、`K`=B、`U`=X、`I`=Y…） | 当成掌机手柄按键（先在「关于 → 其他设置… → 按键设置…」勾选启用；窗口切走自动松开，不会卡键） |
 | `F5` | 有线连接 |
 
-**连接**：有线连接 / 无线连接 / 断开连接 / 快捷检查 /（多台设备时）换一台设备。
+**连接**：有线连接 / 无线连接 / 连接 Switch / 断开连接 / 快捷检查 /（多台设备时）换一台设备。
+- 「连接 Switch」：投 Nintendo Switch（破解版 + SysDVR 网络模式）的游戏画面 720p30 与声音，点开弹窗上半部分是 11 步图文教程（Switch 端 6 步 + 电脑端 5 步）、下半部分搜索并连接；Switch 端用的 SysDVR 是第三方开源项目（作者 exelix11），可从同页附件 `MuMuLink-SysDVR-v6.3.zip` 下载；详见 [`docs/Switch-SysDVR.md`](docs/Switch-SysDVR.md)；
 - 「有线连接」找不到设备时直接弹出四步图文指引并带「我再查一次」；
 - 「无线连接」一键完成：记住的地址 → 插线 `adb tcpip` 开通 → mDNS 搜索，首次插线开通后，掌机不重启就不用再插线；
 - 「快捷检查」列出 9 项检查（操作系统 / adb / USB 通道 / 设备连接 / 掌机休眠 / scrcpy-server / 解码器 / 配置 / 数据目录），能自动修的直接给「修复」按钮。
@@ -164,6 +170,7 @@ MuMuLink/
 │  └─ MuMuLink.App/         WinForms 主程序（MuMuLink.exe）
 ├─ docs/
 │  ├─ guide.html            ★ 面向使用者的 HTML 操作指南
+│  ├─ Switch-SysDVR.md      Switch 投屏（SysDVR）教程
 │  ├─ promo.html            ★ 发帖用功能说明长图源文件（1080px）
 │  └─ img/                  指南配图 + promo.png 成品
 ├─ assets/                  LOGO 与各尺寸图标
@@ -186,3 +193,5 @@ MuMuLink/
 ## 许可
 
 程序本体为自有代码。设备端服务使用开源项目 scrcpy（GPL v3）的 server 组件，仅作为独立进程通过公开协议调用。
+
+Switch 投屏依赖的 SysDVR（Release 附件 `MuMuLink-SysDVR-v6.3.zip`）是第三方开源项目，作者 exelix11（<https://github.com/exelix11/SysDVR>），协议 GPL-2.0，与 MuMuLink 作者无关；该附件只是原样转载上游发布包，方便用户安装。

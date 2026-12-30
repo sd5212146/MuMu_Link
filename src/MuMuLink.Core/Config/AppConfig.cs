@@ -147,6 +147,8 @@ public sealed class AppConfig
     /// <summary>WiFi 连接上次填的地址，IP 和端口分开存（混在一个框里小白会写成 1.2.3.4:5555 然后填错位置）。</summary>
     public string? WifiIp { get; set; }
     public int WifiPort { get; set; } = 5555;
+    /// <summary>Switch（SysDVR）上次连的 IP，下次打开连接窗口时自动填上。</summary>
+    public string? SwitchIp { get; set; }
     public string? AdbPath { get; set; }
     public string? ServerJarPath { get; set; }
     public string? FfmpegPath { get; set; }

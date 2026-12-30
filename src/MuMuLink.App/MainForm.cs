@@ -4,6 +4,7 @@ using MuMuLink.Core.Config;
 using MuMuLink.Core.Input;
 using MuMuLink.Core.Link;
 using MuMuLink.Core.Scrcpy;
+using MuMuLink.Core.Switch;
 using MuMuLink.Core.Utils;
 
 namespace MuMuLink.App;
@@ -23,13 +24,15 @@ public sealed class MainForm : Form
 
     private StatusStrip _status = null!;
     private ToolStripStatusLabel _stMain = null!, _stFps = null!, _stLat = null!, _stRes = null!, _stBackend = null!;
+    // 底栏左侧文字：普通是常规灰白；提示类加粗并用颜色区分（蓝=进度/说明，绿=成功，红=警告/不支持）
+    private Font _stMainFont = null!, _stMainBoldFont = null!;
     private Theme.HudPanel _hud = null!;
     private SettingsPanel _settings = null!;
     private System.Windows.Forms.Timer _uiTimer = null!;
 
     // 菜单项（需要动态改文字/勾选状态）
     private ToolStripMenuItem _miConnect = null!, _miDevices = null!, _miAudio = null!,
-                              _miWireless = null!, _miDisconnect = null!, _miScreenOff = null!, _miLsfg = null!, _miFsr = null!;
+                              _miWireless = null!, _miSwitch = null!, _miDisconnect = null!, _miScreenOff = null!, _miLsfg = null!, _miFsr = null!;
     // 菜单条右侧的安卓三大金刚键
     private ToolStripButton _btnBack = null!, _btnHome = null!, _btnRecents = null!;
     private readonly Dictionary<ToolStripButton, string> _navGlyphs = new();
@@ -45,6 +48,17 @@ public sealed class MainForm : Form
 
     private AdbDevice? _selectedDevice;
     private bool _connected;
+    // Switch（SysDVR 网络模式）会话状态：记下最近一次连的地址，切声音/自动重连时用
+    private bool _switchMode;
+    private string? _switchHost;
+    private string? _switchSerial;
+    private string? _switchVersion;
+    // Switch 回桌面/暂停时 SysDVR 会停发视频帧：按“有没有新帧”判断，2.5 秒没新帧就提示，回游戏自动恢复
+    private long _lastFrameTotal = -1;
+    private long _switchFrameBase;      // 本次会话开始时的累计帧数，用来判断“连上后一帧都没出过”
+    private long _lastFrameAtTs;
+    private bool _switchPausedHintShown;
+    private int _switchPauseHintStage; // 0=无提示 1=普通「没有画面」 2=连上后一帧都没有（疑游戏没开录屏）
     private bool _fullscreen;
     private bool _mouseDown;
     private bool _screenOn = true;
@@ -78,7 +92,7 @@ public sealed class MainForm : Form
         _adb = new AdbManager(_cfg.AdbPath);
         _session = new LinkSession(_adb, _cfg.ServerJarPath) { DecoderBackend = _cfg.DecoderBackend };
         _session.Disconnected += OnDisconnected;
-        _session.Client.SessionResized += OnSessionResized;
+        _session.SessionResized += OnSessionResized;
         // 窗口失焦时松开键盘手柄键，避免切出去后虚拟手柄卡键
         Deactivate += (_, _) => _session.ReleaseGamepadKeys();
 
@@ -93,6 +107,13 @@ public sealed class MainForm : Form
         Load += (_, _) => RefreshDevices();
         Shown += async (_, _) =>
         {
+            if (!string.IsNullOrEmpty(_cli.SwitchTarget))
+            {
+                await ConnectSwitchAsync(_cli.SwitchTarget!);
+                if (_cli.Maximize) WindowState = FormWindowState.Maximized;
+                if (_cli.Fullscreen) ToggleFullscreen();
+                return;
+            }
             if (!(_cli.AutoConnect || _cfg.AutoConnect)) return;
             await ConnectAsync();
             if (_cli.Maximize) WindowState = FormWindowState.Maximized;
@@ -132,11 +153,13 @@ public sealed class MainForm : Form
             "作者：Hua Miller / MuMu SD\n\n" +
             "把安卓掌机的画面和声音低延迟投到电脑，\n" +
             "并可用电脑的键盘、鼠标、手柄反向操作掌机。\n" +
-            "支持数据线与无线连接，无需 root。",
+            "支持数据线与无线连接，无需 root。\n" +
+            "另支持 Nintendo Switch（需装 SysDVR，只投游戏画面）。",
             "By Hua Miller / MuMu SD\n\n" +
             "Mirror your Android handheld's screen and audio to a PC with low latency,\n" +
             "and control it with your PC keyboard, mouse or gamepad.\n" +
-            "Works over USB or Wi-Fi. No root required.");
+            "Works over USB or Wi-Fi. No root required.\n" +
+            "Also mirrors a modded Nintendo Switch with SysDVR (game video only).");
         var measured = TextRenderer.MeasureText(bodyText, Theme.UiFont, new Size(contentW, 0),
                                                 TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
         int bodyH = Math.Max(20, measured.Height) + 6;
@@ -254,8 +277,9 @@ public sealed class MainForm : Form
         _video.MouseUp += OnVideoMouseUp;
         _video.MouseWheel += OnVideoMouseWheel;
         _video.MouseLeave += (_, _) => { if (_mouseDown) ReleaseMouse(); };
-        // 双击只负责“进入”全屏；全屏里双击不再退出（容易误触），退出请按 Esc 或右键菜单
-        _video.DoubleClick += (_, _) => { if (!_fullscreen) ToggleFullscreen(); };
+        // 双击只负责“进入”全屏；全屏里双击不再退出（容易误触），退出请按 Esc 或右键菜单。
+        // 没连上时双击引导页按钮不应误进全屏
+        _video.DoubleClick += (_, _) => { if (!_fullscreen && _connected) ToggleFullscreen(); };
         _video.KeyDown += OnVideoKeyDown;
         _video.KeyUp += OnVideoKeyUp;
         _video.Resize += (_, _) =>
@@ -278,6 +302,8 @@ public sealed class MainForm : Form
             Padding = new Padding(10, 2, 10, 2),
         };
         _stMain = new ToolStripStatusLabel(Lang.T("未连接", "Not connected")) { ForeColor = Theme.Text, Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+        _stMainFont = _stMain.Font;
+        _stMainBoldFont = new Font(_stMainFont, FontStyle.Bold);
         _stFps = new ToolStripStatusLabel("FPS -") { ForeColor = Theme.Value };
         _stLat = new ToolStripStatusLabel(Lang.T("管线 - ms", "Pipeline - ms")) { ForeColor = Theme.Value };
         _stRes = new ToolStripStatusLabel("-") { ForeColor = Theme.TextDim };
@@ -291,9 +317,7 @@ public sealed class MainForm : Form
         Controls.Add(_status);
         Controls.Add(_menu);
         MainMenuStrip = _menu;
-        SetScreenHint(Lang.T("还没有连接掌机", "Not connected yet"),
-            Lang.T("插好数据线，点菜单「连接 → 有线连接」。\n已经用过无线的话，点「连接 → 无线连接」就行。",
-                   "Plug in the USB cable, then choose Connect → Connect via USB.\nIf Wi-Fi was set up before, choose Connect → Connect over Wi-Fi."));
+        ShowIdleHint();
     }
 
     private ToolStripMenuItem Top(string text)
@@ -332,6 +356,13 @@ public sealed class MainForm : Form
             "Stream without a cable. Plug in once to enable it; no cable needed afterwards until the device restarts.");
         root.DropDownItems.Add(_miWireless);
 
+        // Nintendo Switch（破解版 + SysDVR，网络接收模式）：只投游戏画面 720p30 + 声音
+        _miSwitch = Item(Lang.T("连接 Switch", "Connect Switch"), async (_, _) => await ConnectSwitchInteractiveAsync());
+        _miSwitch.ToolTipText = Lang.T(
+            "连 Nintendo Switch（破解版，已装 SysDVR 并设成「TCP 桥接」模式）：弹窗上半部分是图文教程，下半部分自动搜局域网或手动填 IP，只投游戏画面 720p30，带声音",
+            "Connect a modded Nintendo Switch running SysDVR in TCP Bridge mode: the dialog shows an illustrated guide on top and searches the LAN (or takes a manual IP) below; game video only at 720p30, with audio");
+        root.DropDownItems.Add(_miSwitch);
+
         _miDisconnect = Item(Lang.T("断开连接", "Disconnect"), (_, _) => ConfirmDisconnect());
         _miDisconnect.Enabled = false;
         root.DropDownItems.Add(_miDisconnect);
@@ -354,7 +385,15 @@ public sealed class MainForm : Form
     /// </summary>
     private async Task ConnectWiredAsync()
     {
-        if (_connected) { Status(Lang.F("已经连上了（{0}）", "Already connected ({0})", _selectedDevice?.Model ?? "")); return; }
+        if (_connected)
+        {
+            StatusBad(_connected && _switchMode
+                ? Lang.T("当前连着 Nintendo Switch（SysDVR）：有线连接只给安卓掌机用，要切换请先点「连接 → 断开连接」",
+                         "Connected to a Nintendo Switch (SysDVR): USB connection is for Android devices; choose Connect → Disconnect first")
+                : Lang.F("已经连上了（{0}）；要重新连先点「连接 → 断开连接」", "Already connected ({0}); disconnect first to reconnect",
+                         _session.DeviceName.Length > 0 ? _session.DeviceName : (_selectedDevice?.Model ?? "")));
+            return;
+        }
 
         AdbDevice? usb = await QueryUsbAsync();
         if (usb != null) { await ConnectVia(usb); return; }
@@ -380,7 +419,7 @@ public sealed class MainForm : Form
 
             usb = await QueryUsbAsync();
             if (usb != null) { await ConnectVia(usb); return; }
-            Status(Lang.T("还是没检测到设备（可点「连接 → 快捷检查」看具体卡在哪）",
+            StatusBad(Lang.T("还是没检测到设备（可点「连接 → 快捷检查」看具体卡在哪）",
                 "Still no device found (use Connect → Quick check to see what is wrong)"));
         }
     }
@@ -400,6 +439,100 @@ public sealed class MainForm : Form
     {
         _selectedDevice = dev;
         await ConnectAsync();
+    }
+
+    /// <summary>
+    /// 「连接 → 连接 Switch」：弹窗上半部分直接内嵌图文教程，下半部分搜设备（自动搜索 + 手动 IP），选中后连接。
+    /// </summary>
+    private async Task ConnectSwitchInteractiveAsync()
+    {
+        if (_connected)
+        {
+            StatusBad(_switchMode
+                ? Lang.T("已经连着 Switch 了；要重新连先点「连接 → 断开连接」", "Already connected to a Switch; choose Connect → Disconnect first to reconnect")
+                : Lang.T("已经连着掌机了；要连 Switch 先点「连接 → 断开连接」", "Already connected; choose Connect → Disconnect first to connect a Switch"));
+            return;
+        }
+        var dev = SwitchConnectDialog.Show(this, _cfg.SwitchIp);
+        if (dev == null) return;
+        await ConnectSwitchAsync(dev.Host, dev.Serial, dev.Version);
+    }
+
+    /// <summary>
+    /// 连接 Nintendo Switch（SysDVR 网络接收模式）。画面固定 1280×720 H.264，声音是 48kHz 立体声 PCM；
+    /// 不需要 adb，也不支持触屏/按键注入和遥控熄屏。
+    /// </summary>
+    private async Task ConnectSwitchAsync(string host, string? serial = null, string? version = null)
+    {
+        if (_connected) return;
+        _miConnect.Enabled = false;
+        _miWireless.Enabled = false;
+        _miSwitch.Enabled = false;
+        bool ownBusy = !_video.Busy;
+        if (ownBusy)
+        {
+            BeginBusy(Lang.T("正在连接 Nintendo Switch…", "Connecting to Nintendo Switch…"),
+                Lang.F("正在连接 {0}…", "Connecting to {0}…", host),
+                Lang.T("Switch 上的 SysDVR 需要已点「TCP 桥接」模式", "SysDVR on the Switch must be set to TCP Bridge mode"),
+                new[] { Lang.T("连接 Switch", "Connecting to Switch"), Lang.T("打开画面", "Opening the video stream") }, 0);
+        }
+        double[] stageFrac = { 0.3, 0.75 };
+        int stage = 0;
+        var progress = new Progress<string>(s =>
+        {
+            double frac = stageFrac[Math.Min(stage++, stageFrac.Length - 1)];
+            if (_video.Busy) BusyStep(s, progress: frac);
+            else StatusInfo(s);
+        });
+        try
+        {
+            var opts = BuildOptions();
+            ApplyLsfgToSession();
+            _session.SetUpscale(_cfg.Current.FsrEnabled);
+            _session.SetFsrSharpness(_cfg.Current.FsrSharpness);
+            await Task.Run(() => _session.StartSwitchAsync(host, opts, _video.Handle, progress, default, serial, version)
+                                  .WaitAsync(TimeSpan.FromSeconds(30)));
+            ClearScreenHint();
+            _connected = true;
+            _switchMode = true;
+            _switchHost = host;
+            _switchSerial = serial;
+            _switchVersion = version;
+            ResetSwitchPauseWatch();
+            _screenOn = true;
+            _cfg.SwitchIp = host;
+            _cfg.Save();
+            StatusOk(Lang.T("已连接 Nintendo Switch（SysDVR）", "Connected to Nintendo Switch (SysDVR)"));
+            _miDisconnect.Enabled = true;
+            // Switch 不支持远程按键：按钮保持可点（点一下底栏红字说明），图标文字用灰蓝色区分
+            SetNavEnabled(true, dim: true);
+            _hud.Visible = _cfg.Hud;
+            _video.Focus();
+            _session.NotifyRenderSize(_video.ClientSize.Width, _video.ClientSize.Height);
+            ApplyAllSettings();
+            SyncScreenMenuCheck();
+        }
+        catch (Exception e)
+        {
+            StatusBad(Lang.T("连接失败", "Connection failed"));
+            Logger.E("Switch 连接失败", e);
+            if (ownBusy)
+            {
+                EndBusy();
+                ShowIdleHint();
+            }
+            Notice.Show(this, Lang.T("连接 Switch 失败：\n\n", "Failed to connect to the Switch:\n\n") + (e.InnerException?.Message ?? e.Message) +
+                Lang.T("\n\n请检查：\n1) Switch 上的 SysDVR 已点「TCP 桥接」且正在运行\n2) 电脑和 Switch 在同一个局域网（PC 开 VPN 时别让 9911/9922 端口走代理）\n3) 电脑防火墙没有拦 MuMuLink\n4) 电脑上没有同时开着官方 SysDVR 客户端占用连接",
+                       "\n\nPlease check:\n1) SysDVR on the Switch is running in TCP Bridge mode\n2) PC and Switch are on the same LAN (if a VPN is active, keep ports 9911/9922 off the proxy)\n3) The PC firewall is not blocking MuMuLink\n4) The official SysDVR client is not holding the connection at the same time"),
+                "MuMu Link", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _session.Stop();
+        }
+        finally
+        {
+            _miConnect.Enabled = true;
+            _miWireless.Enabled = true;
+            _miSwitch.Enabled = true;
+        }
     }
 
     private void BuildPictureMenu()
@@ -480,13 +613,13 @@ public sealed class MainForm : Form
             ApplyAudioSettings();
             if (!_connected)
             {
-                Status(on ? Lang.T("声音已开，连接后电脑就会出声", "Sound on; audio will play on the PC once connected")
-                          : Lang.T("声音已关，连接后声音留在掌机", "Sound off; audio stays on the device when connected"));
+                StatusOk(on ? Lang.T("声音已开，连接后电脑就会出声", "Sound on; audio will play on the PC once connected")
+                            : Lang.T("声音已关，连接后声音留在掌机", "Sound off; audio stays on the device when connected"));
                 return;
             }
             if (SessionAudioMatches)
             {
-                Status(on ? Lang.T("声音已开", "Sound on") : Lang.T("声音已关", "Sound off"));
+                StatusOk(on ? Lang.T("声音已开", "Sound on") : Lang.T("声音已关", "Sound off"));
                 return;
             }
             await SwitchAudioAsync(on);
@@ -511,7 +644,8 @@ public sealed class MainForm : Form
             "投屏屏幕：画面 → 高级设置… → 投屏屏幕，折叠机合盖时自动投外屏、展开投内屏，也可固定选一块\n" +
             "设备按键：菜单最右边的 返回 / 主页 / 多任务（F1 = 返回，F2 = 主页）\n" +
             "全屏：F11 或双击画面进入；全屏时 Esc 退出，右键弹出菜单，鼠标推到屏幕最上方也会浮出菜单（移开 3 秒自动收起）\n" +
-            "其他：F3 掌机熄屏（画面 → 熄灭掌机屏幕，默认连接后自动熄屏），F5 有线连接\n\n" +
+            "其他：F3 掌机熄屏（画面 → 熄灭掌机屏幕，默认连接后自动熄屏），F5 有线连接\n" +
+            "Switch：需在 Switch（破解版）上装 SysDVR 并点「TCP 桥接」模式，再点「连接 → 连接 Switch」（弹窗里有设置向导）；只投游戏画面 720p30，触屏/按键/熄屏不支持，请直接用 Switch 手柄玩\n\n" +
             "不知道画面怎么调？先点「画面 → 一键设置」，画质优先 / 速度优先选一个；还不够再进「画面 → 高级设置…」细调。",
             "Mouse: hold left button and drag = tap/swipe; wheel = scroll\n" +
             "Keyboard: click the picture first, then arrow keys, letters, digits, Enter, Esc are sent to the device\n" +
@@ -520,7 +654,8 @@ public sealed class MainForm : Form
             "Mirrored screen: Picture → Advanced settings… → Mirrored screen (foldables follow the lit screen, cover or main; or pin one)\n" +
             "Device keys: Back / Home / Recents at the right of the menu bar (F1 = Back, F2 = Home)\n" +
             "Fullscreen: F11 or double-click to enter; in fullscreen press Esc to exit, right-click for the menu, or move the mouse to the top edge to reveal it (hides after 3s)\n" +
-            "Other: F3 toggles device screen (Picture → Turn device screen off, on by default when connecting), F5 connect via USB\n\n" +
+            "Other: F3 toggles device screen (Picture → Turn device screen off, on by default when connecting), F5 connect via USB\n" +
+            "Switch: install SysDVR on a modded Switch, set it to TCP Bridge mode, then choose Connect → Connect Switch (the dialog has a setup guide); game video only at 720p30, input/touch/screen-off are not supported (use the Switch itself)\n\n" +
             "Not sure what to tune? Try Picture → Quick presets first (Best quality / Lowest latency); for finer control open Picture → Advanced settings…."),
             Lang.T("帮助", "Help"), MessageBoxButtons.OK, MessageBoxIcon.Information)));
 
@@ -621,22 +756,33 @@ public sealed class MainForm : Form
     /// <summary>完整的一次按键：按下再抬起，只发 DOWN 会让系统以为键被一直按着。</summary>
     private void SendAndroidKey(int keycode)
     {
-        if (!_connected) { Status(Lang.T("未连接，按键没有生效", "Not connected; key was not sent")); return; }
+        if (_connected && _switchMode)
+        {
+            StatusBad(Lang.T("Switch 不支持远程按键（返回 / 主页 / 多任务），请直接用 Switch 机身按键",
+                             "Remote keys (Back / Home / Recents) are not supported on Switch; use the Switch buttons directly"));
+            return;
+        }
+        if (!_connected) { StatusBad(Lang.T("未连接，按键没有生效", "Not connected; key was not sent")); return; }
         _session.SendKey(ControlMsg.ActionDown, keycode);
         _session.SendKey(ControlMsg.ActionUp, keycode);
     }
 
-    private void SetNavEnabled(bool on)
+    /// <summary>开关顶部右侧的返回/主页/多任务键；dim=true 时仍可点击，但图标和文字变灰蓝（Switch 模式点它只给红字说明）。</summary>
+    private void SetNavEnabled(bool on, bool dim = false)
     {
         _btnBack.Enabled = on;
         _btnHome.Enabled = on;
         _btnRecents.Enabled = on;
+        var tint = on && !dim ? Theme.Accent : Theme.TextDim;
         // 置灰时连图标一起变，否则蓝图标会让用户以为还能点
         foreach (var kv in _navGlyphs)
         {
             kv.Key.Image?.Dispose();
-            kv.Key.Image = Theme.MakeKeyGlyph(kv.Value, 15, on ? Theme.Accent : Theme.TextDim);
+            kv.Key.Image = Theme.MakeKeyGlyph(kv.Value, 15, tint);
         }
+        _btnBack.ForeColor = tint;
+        _btnHome.ForeColor = tint;
+        _btnRecents.ForeColor = tint;
     }
 
     private void OpenSettingsDialog(string section)
@@ -727,7 +873,7 @@ public sealed class MainForm : Form
         SyncMenuChecks();
         SaveSettings();
         _ = EnsureAudioMatchesSessionAsync();
-        Status(quality
+        StatusOk(quality
             ? Lang.F("已应用「{0}」：帧生成和超分已打开（编码相关的重新连接后生效）", "Applied \"{0}\": frame generation and super resolution on (encoding changes apply after reconnecting)", label)
             : Lang.F("已应用「{0}」（编码相关的重新连接后生效）", "Applied \"{0}\" (encoding changes apply after reconnecting)", label));
     }
@@ -805,6 +951,12 @@ public sealed class MainForm : Form
     /// </summary>
     private void SetDeviceScreenOff(bool off, bool persist)
     {
+        if (_connected && _switchMode)
+        {
+            SyncScreenMenuCheck();
+            StatusBad(Lang.T("Switch 上不能遥控熄屏，请直接按 Switch 的电源键", "The Switch screen cannot be turned off remotely; use the Switch power button"));
+            return;
+        }
         _screenOn = !off;
         if (persist)
         {
@@ -815,13 +967,13 @@ public sealed class MainForm : Form
         {
             _session.SetScreenPower(!off);
             Volatile.Write(ref _lastPowerCmdTick, Environment.TickCount64);
-            Status(off ? Lang.T("掌机屏幕已熄灭", "Device screen turned off")
-                       : Lang.T("掌机屏幕已点亮", "Device screen turned on"));
+            StatusOk(off ? Lang.T("掌机屏幕已熄灭", "Device screen turned off")
+                         : Lang.T("掌机屏幕已点亮", "Device screen turned on"));
         }
         else if (persist)
         {
-            Status(off ? Lang.T("已开启：连接后自动熄灭掌机屏幕", "On: device screen turns off on connect")
-                       : Lang.T("已关闭：连接后保持掌机屏幕点亮", "Off: device screen stays on when connecting"));
+            StatusOk(off ? Lang.T("已开启：连接后自动熄灭掌机屏幕", "On: device screen turns off on connect")
+                         : Lang.T("已关闭：连接后保持掌机屏幕点亮", "Off: device screen stays on when connecting"));
         }
         SyncScreenMenuCheck();
     }
@@ -830,12 +982,21 @@ public sealed class MainForm : Form
 
     internal void SetScreenTarget(string val) => _ = SetScreenTargetAsync(val);
 
-    internal void RotateDeviceScreen() => _session.SendSimple(ControlMsg.TypeRotateDevice);
+    internal void RotateDeviceScreen()
+    {
+        if (_connected && _switchMode)
+        {
+            StatusBad(Lang.T("Switch 不支持旋转屏幕，请直接在 Switch 上操作", "Rotating the screen is not supported on Switch; use the Switch directly"));
+            return;
+        }
+        if (!_connected) { StatusBad(Lang.T("未连接，旋转没有生效", "Not connected; rotation was not sent")); return; }
+        _session.SendSimple(ControlMsg.TypeRotateDevice);
+    }
 
     /// <summary>从弹窗里点“进入全屏”：弹窗已关掉后回到主窗口再切。</summary>
     internal void ToggleFullscreenFromDialog() => ToggleFullscreen();
 
-    internal void ShowStatus(string s) => Status(s);
+    internal void ShowStatus(string s) => StatusOk(s);
 
     private void SaveSettings()
     {
@@ -916,11 +1077,11 @@ public sealed class MainForm : Form
         SyncMenuChecks();
         ApplyLsfgToSession();
         if (!_connected)
-            Status(on ? Lang.T("帧生成已开，连接后生效", "Frame generation on; applies once connected")
-                     : Lang.T("帧生成已关", "Frame generation off"));
+            StatusOk(on ? Lang.T("帧生成已开，连接后生效", "Frame generation on; applies once connected")
+                        : Lang.T("帧生成已关", "Frame generation off"));
         else
-            Status(on ? Lang.T($"帧生成已开（{LsfgModeText()}）", $"Frame generation on ({LsfgModeText()})")
-                     : Lang.T("帧生成已关", "Frame generation off"));
+            StatusOk(on ? Lang.T($"帧生成已开（{LsfgModeText()}）", $"Frame generation on ({LsfgModeText()})")
+                        : Lang.T("帧生成已关", "Frame generation off"));
         // 开启时提示一下：画面更顺但延迟会略微增加（用户要求；已经是开的状态就不重复弹）
         if (on && !wasOn)
             Notice.Show(owner ?? this,
@@ -941,8 +1102,8 @@ public sealed class MainForm : Form
         SyncMenuChecks();
         if (_settings.Visible) _settings.LoadFrom(_cfg.Current);
         ApplyRenderSettings();
-        Status(on ? Lang.T("超分辨率（FSR）已开", "Super resolution (FSR) on")
-                  : Lang.T("超分辨率（FSR）已关", "Super resolution (FSR) off"));
+        StatusOk(on ? Lang.T("超分辨率（FSR）已开", "Super resolution (FSR) on")
+                    : Lang.T("超分辨率（FSR）已关", "Super resolution (FSR) off"));
     }
 
     internal void SetLsfgTargetFps(int fps)
@@ -953,8 +1114,8 @@ public sealed class MainForm : Form
         _cfg.Save();
         SyncMenuChecks();
         ApplyLsfgToSession();
-        Status(fps > 0 ? Lang.T($"补帧目标: {fps} 帧", $"Frame gen target: {fps} fps")
-                       : Lang.T("补帧目标: 无上限（按倍率）", "Frame gen target: unlimited"));
+        StatusOk(fps > 0 ? Lang.T($"补帧目标: {fps} 帧", $"Frame gen target: {fps} fps")
+                         : Lang.T("补帧目标: 无上限（按倍率）", "Frame gen target: unlimited"));
     }
 
     internal void SetLsfgFrames(int generatedFrames)
@@ -965,7 +1126,7 @@ public sealed class MainForm : Form
         _cfg.Save();
         SyncMenuChecks();
         ApplyLsfgToSession();
-        Status(Lang.T($"补帧倍率: {generatedFrames + 1}x", $"Frame gen multiplier: {generatedFrames + 1}x"));
+        StatusOk(Lang.T($"补帧倍率: {generatedFrames + 1}x", $"Frame gen multiplier: {generatedFrames + 1}x"));
     }
 
     internal void PickLsfgDll(IWin32Window? owner = null)
@@ -989,7 +1150,7 @@ public sealed class MainForm : Form
         }
         SyncMenuChecks();
         ApplyLsfgToSession();
-        Status(switched
+        StatusOk(switched
             ? Lang.T("已导入 Lossless.dll，补帧方案已切到小黄鸭", "Lossless.dll imported; engine switched to Lossless Scaling")
             : Lang.T("已导入 Lossless.dll", "Lossless.dll imported"));
     }
@@ -1003,7 +1164,7 @@ public sealed class MainForm : Form
         _cfg.Save();
         SyncMenuChecks();
         ApplyLsfgToSession();
-        Status(mode == "builtin"
+        StatusOk(mode == "builtin"
             ? Lang.T("补帧方案: 内置（不用小黄鸭）", "Frame gen engine: built-in (no Lossless.dll)")
             : Lang.T("补帧方案: 小黄鸭（Lossless.dll）", "Frame gen engine: Lossless Scaling (Lossless.dll)"));
     }
@@ -1058,6 +1219,12 @@ public sealed class MainForm : Form
 
     internal void ShowKeySettingsDialog(IWin32Window? owner = null)
     {
+        if (_connected && _switchMode)
+        {
+            StatusBad(Lang.T("Switch 不支持电脑键盘当手柄，请直接用 Switch 手柄玩",
+                             "PC keyboard as gamepad is not supported on Switch; use the Switch controllers"));
+            return;
+        }
         _session.ReleaseGamepadKeys();
         using var dlg = new KeyGamepadDialog(_cfg, () =>
         {
@@ -1072,6 +1239,15 @@ public sealed class MainForm : Form
 
     internal void ShowDeviceResolutionDialog(IWin32Window? owner = null)
     {
+        if (_connected && _switchMode)
+        {
+            StatusBad(Lang.T("Switch 的画面由 SysDVR 固定输出 1280×720，不能调分辨率",
+                             "The Switch picture is fixed at 1280×720 by SysDVR; resolution cannot be changed"));
+            Notice.Show(owner ?? this,
+                Lang.T("Switch 的画面由 SysDVR 固定输出 1280×720，不用调。", "The Switch picture is fixed at 1280×720 by SysDVR; nothing to adjust."),
+                Lang.T("掌机输出分辨率", "Device output resolution"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         string? serial = _selectedDevice?.Serial;
         if (string.IsNullOrEmpty(serial)) serial = _session.Client.Serial;
         if (string.IsNullOrEmpty(serial))
@@ -1130,14 +1306,21 @@ public sealed class MainForm : Form
             BeginBusy(Lang.T("正在切换声音…", "Switching audio…"),
                 on ? Lang.T("正在把掌机声音接到电脑…", "Routing device audio to the PC…")
                    : Lang.T("正在把声音还给掌机…", "Returning audio to the device…"),
-                Lang.T("需要重新连接一次，画面会闪一下（约 2~4 秒）", "Reconnects once; the picture blinks briefly (about 2-4 seconds)"),
-                new[] { Lang.T("重新启动投屏服务", "Restarting the streaming service"), Lang.T("打开画面", "Opening the video stream") }, 0);
-            await ConnectAsync();
+                _switchMode
+                    ? Lang.T("需要重新连接 Switch 一次，画面会闪一下（约 2~4 秒）", "Reconnects to the Switch once; the picture blinks briefly (about 2-4 seconds)")
+                    : Lang.T("需要重新连接一次，画面会闪一下（约 2~4 秒）", "Reconnects once; the picture blinks briefly (about 2-4 seconds)"),
+                _switchMode
+                    ? new[] { Lang.T("连接 Switch", "Connecting to Switch"), Lang.T("打开画面", "Opening the video stream") }
+                    : new[] { Lang.T("重新启动投屏服务", "Restarting the streaming service"), Lang.T("打开画面", "Opening the video stream") }, 0);
+            if (_switchMode && !string.IsNullOrEmpty(_switchHost))
+                await ConnectSwitchAsync(_switchHost!, _switchSerial, _switchVersion);
+            else
+                await ConnectAsync();
             if (_connected)
             {
                 EndBusy();
-                Status(on ? Lang.T("已把掌机声音接到电脑", "Device audio is now playing on the PC")
-                          : Lang.T("已把声音还给掌机（电脑静音）", "Audio is back on the device (PC silent)"));
+                StatusOk(on ? Lang.T("已把掌机声音接到电脑", "Device audio is now playing on the PC")
+                            : Lang.T("已把声音还给掌机（电脑静音）", "Audio is back on the device (PC silent)"));
             }
             else
             {
@@ -1196,9 +1379,14 @@ public sealed class MainForm : Form
         _screenCliOverride = null;
         _cfg.ScreenTarget = val;
         _cfg.Save();
+        if (_connected && _switchMode)
+        {
+            StatusBad(Lang.T("Switch 只有一块屏幕，投屏屏幕设置对它不生效", "The Switch has a single screen; the mirrored-screen setting does not apply"));
+            return;
+        }
         if (!_connected)
         {
-            Status(val == "auto"
+            StatusOk(val == "auto"
                 ? Lang.T("投屏屏幕已设为自动（哪块屏亮就投哪块），下次连接生效", "Mirrored screen set to Auto; applies on next connection")
                 : Lang.T("已将投屏屏幕保存，下次连接生效", "Mirrored screen saved; applies on next connection"));
             return;
@@ -1207,8 +1395,8 @@ public sealed class MainForm : Form
         int want = await Task.Run(() => ResolveDisplayId(serial));
         if (_session.Options.DisplayId == want)
         {
-            Status(want == 0 ? Lang.T("现在投的就是主屏幕", "Already mirroring the main screen")
-                             : Lang.F("现在投的就是副屏幕（display {0}）", "Already mirroring display {0}", want));
+            StatusInfo(want == 0 ? Lang.T("现在投的就是主屏幕", "Already mirroring the main screen")
+                                 : Lang.F("现在投的就是副屏幕（display {0}）", "Already mirroring display {0}", want));
             return;
         }
         await SwitchScreenAsync();
@@ -1220,7 +1408,7 @@ public sealed class MainForm : Form
     /// </summary>
     private async Task SwitchScreenAsync()
     {
-        if (_switchingScreen || !_connected) return;
+        if (_switchingScreen || !_connected || _switchMode) return;
         _switchingScreen = true;
         try
         {
@@ -1234,8 +1422,8 @@ public sealed class MainForm : Form
             {
                 EndBusy();
                 int did = _session.Options.DisplayId;
-                Status(did == 0 ? Lang.T("已切到主屏幕", "Now mirroring the main screen")
-                                : Lang.F("已切到副屏幕（display {0}）", "Now mirroring display {0}", did));
+                StatusOk(did == 0 ? Lang.T("已切到主屏幕", "Now mirroring the main screen")
+                                   : Lang.F("已切到副屏幕（display {0}）", "Now mirroring display {0}", did));
             }
             else
             {
@@ -1334,8 +1522,8 @@ public sealed class MainForm : Form
                         if (!_connected || _screenOn == on) return;
                         _screenOn = on;
                         SyncScreenMenuCheck();
-                        Status(on ? Lang.T("掌机屏幕已点亮", "Device screen is on")
-                                  : Lang.T("掌机屏幕已熄灭", "Device screen is off"));
+                        StatusInfo(on ? Lang.T("掌机屏幕已点亮", "Device screen is on")
+                                      : Lang.T("掌机屏幕已熄灭", "Device screen is off"));
                     });
                 }
                 catch { break; }
@@ -1350,17 +1538,50 @@ public sealed class MainForm : Form
         _screenPowerWatchCts = null;
     }
 
-    private void Status(string s) { if (!IsDisposed) _stMain.Text = s; }
+    /// <summary>底部状态栏左侧文字的语义样式：普通 / 信息（蓝） / 成功（绿） / 警告或不支持（红）。</summary>
+    private enum StatusKind { Normal, Info, Ok, Bad }
+
+    /// <summary>
+    /// 底部状态栏左侧文字。有提示含义的用加粗 + 颜色区分：蓝 = 进度/一般说明，绿 = 成功/已应用，红 = 警告/不支持/失败。
+    /// </summary>
+    private void Status(string s, StatusKind kind = StatusKind.Normal)
+    {
+        if (IsDisposed) return;
+        _stMain.Text = s;
+        _stMain.Font = kind == StatusKind.Normal ? _stMainFont : _stMainBoldFont;
+        _stMain.ForeColor = kind switch
+        {
+            StatusKind.Bad => Theme.Bad,
+            StatusKind.Ok => Theme.Value,
+            StatusKind.Info => Theme.Accent,
+            _ => Theme.Text,
+        };
+    }
+
+    private void StatusOk(string s) => Status(s, StatusKind.Ok);
+    private void StatusInfo(string s) => Status(s, StatusKind.Info);
+    private void StatusBad(string s) => Status(s, StatusKind.Bad);
 
     /// <summary>在画面区显示“现在没连上、下一步点哪”，不能只留一张黑屏让人猜。</summary>
-    private void SetScreenHint(string title, string lines)
+    private void SetScreenHint(string title, string lines, params VideoPanel.HintButton[] buttons)
     {
         if (_video == null) return;
         _video.ClearBusy();
         _video.ShowHint = true;
         _video.HintTitle = title;
         _video.HintLines = lines;
+        _video.HintButtons = buttons;
         _video.Invalidate();
+    }
+
+    /// <summary>未连接引导页上的直达连接按钮：和「连接」菜单里的三个入口完全一样。</summary>
+    private VideoPanel.HintButton[] ConnectHintButtons(bool switchFirst = false)
+    {
+        var usb = new VideoPanel.HintButton(Lang.T("有线连接", "Connect via USB"), () => _ = ConnectWiredAsync());
+        var wifi = new VideoPanel.HintButton(Lang.T("无线连接", "Connect over Wi-Fi"), () => _ = WirelessOneShotAsync());
+        var sw = new VideoPanel.HintButton(Lang.T("连接 Switch", "Connect Switch"), () => _ = ConnectSwitchInteractiveAsync());
+        if (switchFirst) return new[] { sw with { Primary = true }, usb, wifi };
+        return new[] { usb with { Primary = true }, wifi, sw };
     }
 
     private void ClearScreenHint()
@@ -1370,12 +1591,13 @@ public sealed class MainForm : Form
         _video.ClearBusyForVideo();
     }
 
-    /// <summary>没连上时的标准占位提示（断开/连接失败后回到这个）。</summary>
+    /// <summary>没连上的引导页（断开/连接失败后回到这个）：说明 + 可直接点的连接按钮。</summary>
     private void ShowIdleHint()
     {
         SetScreenHint(Lang.T("还没有连接掌机", "Not connected yet"),
-            Lang.T("插好数据线，点菜单「连接 → 有线连接」。\n已经用过无线的话，点「连接 → 无线连接」就行。",
-                   "Plug in the USB cable, then choose Connect → Connect via USB.\nIf Wi-Fi was set up before, choose Connect → Connect over Wi-Fi."));
+            Lang.T("插好数据线，点下面按钮就能直接开始。\nSwitch 请点「连接 Switch」，里面有设置向导。",
+                   "Plug in the USB cable, then click a button below to start.\nFor a Switch, click \"Connect Switch\" — it has a setup guide."),
+            ConnectHintButtons());
     }
 
     /// <summary>画面区显示正在处理：旋转圈 + 标题 + 当前步骤 + 进度条 + 可选步骤清单/备注 + 已等待秒数。</summary>
@@ -1384,7 +1606,7 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         _video.SetBusy(title, step, note, steps, stepIndex, progress);
-        Status(step);
+        StatusInfo(step);
     }
 
     /// <summary>只更新当前步骤（不重置已等待时间）。</summary>
@@ -1393,7 +1615,7 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         _video.UpdateBusy(step, stepIndex, note, title, steps, progress);
-        Status(step);
+        StatusInfo(step);
     }
 
     private void EndBusy()
@@ -1407,6 +1629,23 @@ public sealed class MainForm : Form
     private void ConfirmDisconnect()
     {
         if (!_connected) { Notice.Info(this, Lang.T("断开连接", "Disconnect"), Lang.T("现在本来就没连着，不用断开。", "Nothing is connected right now.")); return; }
+
+        if (_switchMode)
+        {
+            string swRes = _session.FrameWidth > 0 ? $"{_session.FrameWidth}×{_session.FrameHeight}" : "—";
+            var swAns = Notice.Show(this, Lang.T("断开当前连接", "Disconnect"),
+                Lang.T("当前连接：\n\n", "Current connection:\n\n") +
+                Lang.T("・设备：", "- Device: ") + Lang.T("Nintendo Switch（SysDVR）", "Nintendo Switch (SysDVR)") +
+                (string.IsNullOrEmpty(_switchHost) ? "" : $"（{_switchHost}）") + "\n" +
+                Lang.T("・方式：", "- Link: ") + Lang.T("网络（SysDVR）", "Network (SysDVR)") + "\n" +
+                Lang.T("・画面：", "- Video: ") + swRes + "\n\n" +
+                Lang.T("断开后画面会停止，不影响 Switch 本身。\n想再看随时点「连接 → 连接 Switch」。",
+                       "The picture stops; the Switch is not affected.\nTo resume, choose Connect → Connect Switch."),
+                new NoticeButton(Lang.T("先不断", "Stay connected"), DialogResult.Cancel),
+                new NoticeButton(Lang.T("断开连接", "Disconnect"), DialogResult.Yes, true));
+            if (swAns == DialogResult.Yes) Disconnect();
+            return;
+        }
 
         var dev = _selectedDevice;
         string way = dev != null && !dev.IsUsb ? Lang.T("无线（Wi-Fi）", "Wi-Fi") : Lang.T("数据线（USB）", "USB cable");
@@ -1434,7 +1673,7 @@ public sealed class MainForm : Form
         }
         catch (Exception e)
         {
-            Status(Lang.F("adb 不可用：{0}", "adb unavailable: {0}", e.Message));
+            StatusBad(Lang.F("adb 不可用：{0}", "adb unavailable: {0}", e.Message));
             Logger.E("刷新设备失败", e);
         }
     }
@@ -1472,7 +1711,7 @@ public sealed class MainForm : Form
             {
                 _selectedDevice = dev;
                 foreach (var x in _deviceItems) x.Checked = ReferenceEquals(x, it);
-                Status(Lang.F("已选择 {0}", "Selected {0}", dev.Model));
+                StatusInfo(Lang.F("已选择 {0}", "Selected {0}", dev.Model));
             };
             _deviceItems.Add(it);
             _miDevices.DropDownItems.Add(it);
@@ -1483,7 +1722,7 @@ public sealed class MainForm : Form
 
         if (list.Count == 0)
         {
-            if (!_connected) Status(Lang.T("没有检测到已授权的掌机（可点「连接 → 快捷检查」）", "No authorized device found (try Connect → Quick check)"));
+            if (!_connected) StatusBad(Lang.T("没有检测到已授权的掌机（可点「连接 → 快捷检查」）", "No authorized device found (try Connect → Quick check)"));
             if (!_connected) _selectedDevice = null;
             return;
         }
@@ -1493,7 +1732,7 @@ public sealed class MainForm : Form
         _selectedDevice = pick;
         for (int i = 0; i < list.Count && i < _deviceItems.Count; i++)
             _deviceItems[i].Checked = list[i].Serial == pick.Serial;
-        if (!_connected) Status(Lang.F("发现 {0} 台掌机，已选 {1}", "Found {0} device(s), selected {1}", list.Count, pick.Model));
+        if (!_connected) StatusInfo(Lang.F("发现 {0} 台掌机，已选 {1}", "Found {0} device(s), selected {1}", list.Count, pick.Model));
     }
 
     internal async Task ConnectOverNetworkAsync()
@@ -1541,7 +1780,7 @@ public sealed class MainForm : Form
         {
             EndBusy();
             ShowIdleHint();
-            Status(Lang.T("无线已连上，但没找到设备，请再试一次", "Wi-Fi connected but device not found; please try again"));
+            StatusBad(Lang.T("无线已连上，但没找到设备，请再试一次", "Wi-Fi connected but device not found; please try again"));
             return;
         }
         _selectedDevice = dev;
@@ -1560,6 +1799,12 @@ public sealed class MainForm : Form
     /// </summary>
     private async Task WirelessOneShotAsync()
     {
+        if (_connected && _switchMode)
+        {
+            StatusBad(Lang.T("当前连着 Switch（SysDVR）：无线连接是安卓掌机的功能；要连掌机请先点「连接 → 断开连接」",
+                             "Connected to a Switch (SysDVR): Connect over Wi-Fi is for Android devices; choose Connect → Disconnect first"));
+            return;
+        }
         if (_connected && Notice.Show(this,
                 Lang.T("改成无线会先断开当前画面，几秒钟后自动重连。继续？", "Switching to Wi-Fi disconnects the current stream and reconnects in a few seconds. Continue?"),
                 Lang.T("使用无线", "Use Wi-Fi"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
@@ -1685,7 +1930,7 @@ public sealed class MainForm : Form
         await ConnectAsync();
         if (_connected)
         {
-            Status(Lang.F("已用无线连接 {0}，现在可以拔线了", "Connected to {0} over Wi-Fi; you can unplug the cable now", _selectedDevice.Model));
+            StatusOk(Lang.F("已用无线连接 {0}，现在可以拔线了", "Connected to {0} over Wi-Fi; you can unplug the cable now", _selectedDevice.Model));
             Notice.Show(this,
                 Lang.F("无线已经连上了（{0}:{1}）。\n\n现在可以把数据线拔掉，画面照常。\n" +
                 "提醒两点：\n・掌机重启后无线会关掉，到时候插一下线再点一次「连接 → 无线连接」；\n" +
@@ -1802,7 +2047,7 @@ public sealed class MainForm : Form
         {
             EndBusy();
             if (!_connected) ShowIdleHint();
-            Status(Lang.T("无线已连上，但没找到设备，请再点一次「连接 → 无线连接」", "Wi-Fi connected but device not found; try Connect → Connect over Wi-Fi again"));
+            StatusBad(Lang.T("无线已连上，但没找到设备，请再点一次「连接 → 无线连接」", "Wi-Fi connected but device not found; try Connect → Connect over Wi-Fi again"));
             return;
         }
         _selectedDevice = tcp;
@@ -1811,7 +2056,7 @@ public sealed class MainForm : Form
         BusyStep(Lang.T("正在打开画面…", "Opening the video stream…"), openStep >= 0 ? openStep : null);
         await ConnectAsync();
         if (_connected)
-            Status(Lang.F("已用无线连接 {0}，现在可以拔线了", "Connected to {0} over Wi-Fi; you can unplug the cable now", _selectedDevice.Model));
+            StatusOk(Lang.F("已用无线连接 {0}，现在可以拔线了", "Connected to {0} over Wi-Fi; you can unplug the cable now", _selectedDevice.Model));
         else
         {
             EndBusy();
@@ -1900,7 +2145,7 @@ public sealed class MainForm : Form
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         if (_connected) Disconnect();
-        Status(Lang.T("正在切回仅用数据线…", "Switching back to USB only…"));
+        StatusInfo(Lang.T("正在切回仅用数据线…", "Switching back to USB only…"));
         await Task.Run(() => _adb.BackToUsb(dev.Serial));
         await Task.Delay(1500);
         RefreshDevices();
@@ -1913,6 +2158,7 @@ public sealed class MainForm : Form
     private async Task ConnectAsync()
     {
         if (_connected) return;
+        _switchMode = false;
         var dev = _selectedDevice;
         if (dev == null)
         {
@@ -1925,6 +2171,7 @@ public sealed class MainForm : Form
 
         _miConnect.Enabled = false;
         _miWireless.Enabled = false;
+        _miSwitch.Enabled = false;
         bool ownBusy = !_video.Busy;
         if (ownBusy)
         {
@@ -1940,7 +2187,7 @@ public sealed class MainForm : Form
         {
             double frac = stageFrac[Math.Min(stage++, stageFrac.Length - 1)];
             if (_video.Busy) BusyStep(s, progress: frac);
-            else Status(s);
+            else StatusInfo(s);
         });
         try
         {
@@ -1974,7 +2221,7 @@ public sealed class MainForm : Form
             }
             _cfg.LastDeviceSerial = dev.Serial;
             _cfg.Save();
-            Status(Lang.F("已连接 {0}", "Connected to {0}", dev.Model));
+            StatusOk(Lang.F("已连接 {0}", "Connected to {0}", dev.Model));
             _miDisconnect.Enabled = true;      // 菜单项固定叫“断开连接”，不改文字
             SetNavEnabled(true);
             _hud.Visible = _cfg.Hud;
@@ -1987,7 +2234,7 @@ public sealed class MainForm : Form
         }
         catch (Exception e)
         {
-            Status(Lang.T("连接失败", "Connection failed"));
+            StatusBad(Lang.T("连接失败", "Connection failed"));
             Logger.E("连接失败", e);
             if (ownBusy)
             {
@@ -2004,6 +2251,7 @@ public sealed class MainForm : Form
         {
             _miConnect.Enabled = true;
             _miWireless.Enabled = true;
+            _miSwitch.Enabled = true;
         }
     }
 
@@ -2013,12 +2261,13 @@ public sealed class MainForm : Form
         StopScreenPowerWatch();
         _session.Stop();
         _connected = false;
+        ResetSwitchPauseWatch();
         _miDisconnect.Enabled = false;
         SetNavEnabled(false);
         Status(Lang.T("未连接", "Not connected"));
         SetScreenHint(Lang.T("已断开连接", "Disconnected"),
-            Lang.T("想再看画面：插好数据线点「连接 → 有线连接」，\n或点「连接 → 无线连接」。",
-                   "To resume: plug in the USB cable and choose Connect → Connect via USB,\nor choose Connect → Connect over Wi-Fi."));
+            Lang.T("点下面的按钮就能重新连上。", "Click a button below to connect again."),
+            ConnectHintButtons());
         _hud.Visible = false;
         _video.Invalidate();
     }
@@ -2026,18 +2275,35 @@ public sealed class MainForm : Form
     private void OnDisconnected(string? reason)
     {
         if (IsDisposed) return;
+        bool wasSwitch = _switchMode;
+        string? swHost = _switchHost;
         BeginInvoke(async () =>
         {
             StopScreenWatch();
             StopScreenPowerWatch();
             _connected = false;
+            ResetSwitchPauseWatch();
             _miDisconnect.Enabled = false;
             SetNavEnabled(false);
             _hud.Visible = false;
-            Status(Lang.T("已断开：", "Disconnected: ") + (reason ?? Lang.T("连接中断", "connection lost")));
+            StatusBad(Lang.T("已断开：", "Disconnected: ") + (reason ?? Lang.T("连接中断", "connection lost")));
+            if (wasSwitch)
+            {
+                SetScreenHint(Lang.T("连接断开了", "Connection lost"),
+                    Lang.T("Switch 可能睡了、游戏退出了，或网络断了。\n确认 SysDVR 还在「TCP 桥接」模式后，点下面按钮重试。",
+                           "The Switch may have slept, the game exited, or the network dropped.\nMake sure SysDVR is still in TCP Bridge mode, then click a button below to retry."),
+                    ConnectHintButtons(switchFirst: true));
+                if (_cfg.AutoReconnect && !string.IsNullOrEmpty(swHost))
+                {
+                    await Task.Delay(1500);
+                    if (!_connected && !IsDisposed) await ConnectSwitchAsync(swHost!, _switchSerial, _switchVersion);
+                }
+                return;
+            }
             SetScreenHint(Lang.T("连接断开了", "Connection lost"),
-                Lang.T("掌机可能睡了、线松了，或无线监听已失效。\n插好线点「连接 → 有线连接」重试；\n一直连不上就点「连接 → 快捷检查」。",
-                       "The device may have slept, the cable loosened, or the wireless listener stopped.\nPlug in and choose Connect → Connect via USB to retry;\nif it keeps failing, choose Connect → Quick check."));
+                Lang.T("掌机可能睡了、线松了，或无线监听已失效。\n插好线点下面「有线连接」重试；\n一直连不上就点「连接 → 快捷检查」。",
+                       "The device may have slept, the cable loosened, or the wireless listener stopped.\nPlug in and click \"Connect via USB\" below to retry;\nif it keeps failing, choose Connect → Quick check."),
+                ConnectHintButtons());
             if (_cfg.AutoReconnect)
             {
                 await Task.Delay(1500);
@@ -2077,11 +2343,85 @@ public sealed class MainForm : Form
 
     // ---------------- 统计 ----------------
 
+    private void ResetSwitchPauseWatch()
+    {
+        _lastFrameTotal = -1;
+        _lastFrameAtTs = 0;
+        _switchPausedHintShown = false;
+        _switchPauseHintStage = 0;
+    }
+
+    /// <summary>
+    /// Switch 回桌面 / 游戏暂停时，SysDVR 只录游戏画面，视频包会完全停掉，
+    /// 画面就定在最后一帧（或黑屏）——这里按帧计数判断，2.5 秒没有新帧就在画面区说明原因，
+    /// 回到游戏新帧一到就自动撤掉提示，不用用户重连。
+    /// 若连上后一帧都没出过、再过几秒仍然没有：多半是这个游戏没开“录屏”权限（SysDVR 官方限制，
+    /// 需要装 dvr-patches 补丁），把提示升级成解决办法。
+    /// </summary>
+    private void UpdateSwitchPauseHint(LinkStats s)
+    {
+        if (!_switchMode) return;
+        long now = Stopwatch.GetTimestamp();
+        long total = s.TotalFrames;
+        if (total != _lastFrameTotal || _lastFrameAtTs == 0)
+        {
+            if (_lastFrameTotal == -1) _switchFrameBase = total;
+            _lastFrameTotal = total;
+            _lastFrameAtTs = now;
+            if (_switchPausedHintShown)
+            {
+                _switchPausedHintShown = false;
+                _switchPauseHintStage = 0;
+                _video.ClearHintKeepFrame();
+                StatusOk(Lang.T("已连接 Nintendo Switch（SysDVR）", "Connected to Nintendo Switch (SysDVR)"));
+            }
+            return;
+        }
+        double idleMs = ScrcpyClient.TimestampToMs(_lastFrameAtTs, now);
+        if (!_switchPausedHintShown)
+        {
+            if (idleMs < 2500) return;
+            _switchPausedHintShown = true;
+            _switchPauseHintStage = 1;
+            ShowSwitchPauseHint(noRecording: false);
+            return;
+        }
+        if (_switchPauseHintStage == 1 && total <= _switchFrameBase && idleMs >= 9000)
+        {
+            _switchPauseHintStage = 2;
+            ShowSwitchPauseHint(noRecording: true);
+        }
+    }
+
+    private void ShowSwitchPauseHint(bool noRecording)
+    {
+        if (!noRecording)
+        {
+            SetScreenHint(Lang.T("Switch 现在没有画面", "Switch is not streaming video"),
+                Lang.T("SysDVR 只投游戏画面：Switch 回到桌面、游戏暂停或退出时，画面会停在这里。\n回到游戏就会自动恢复，不用重连。",
+                       "SysDVR only captures games: when the Switch is on the home menu, or the game is paused/closed, the picture stops here.\nGo back into a game and it resumes automatically — no need to reconnect."));
+            StatusBad(Lang.T("Switch 没有画面：回到游戏会自动恢复", "No Switch video: return to a game to resume"));
+            return;
+        }
+        // 连上后一直没帧：区分“游戏没开录屏权限（SysDVR 官方限制，要装 dvr-patches）”与回桌面/暂停
+        SetScreenHint(Lang.T("Switch 一直没画面？", "Still no picture from the Switch?"),
+            Lang.T(
+                "如果你现在就在游戏里：这个游戏多半没开「录屏」权限，SysDVR 抓不到它（比如《机战V》）。\n" +
+                "验证：Switch 上长按截屏键，存不了 30 秒视频就是它；去 Switch 的「SysDVR 设置」里装 DVR 补丁（dvr-patches）再重新进游戏。\n" +
+                "如果只是回到了 Switch 桌面或暂停了游戏：回游戏就会自动恢复，不用重连。",
+                "If you are in a game right now: it probably has screen recording disabled, so SysDVR cannot capture it (e.g. Super Robot Wars V).\n" +
+                "Check: hold the Capture button on the Switch — if it cannot save a 30-second clip, install the DVR patches (dvr-patches) from \"SysDVR Settings\" on the Switch, then relaunch the game.\n" +
+                "If the Switch is just on the home menu or the game is paused: go back to the game and it resumes automatically."));
+        StatusBad(Lang.T("一直没画面？在游戏里的话：该游戏没开录屏，要装 dvr-patches 补丁",
+                          "Still no picture? In a game: screen recording is off — install dvr-patches"));
+    }
+
     private void RefreshStats()
     {
         _session.Stats.Sample();
         var s = _session.Stats;
         if (!_connected) return;
+        UpdateSwitchPauseHint(s);
 
         // 实际输出帧率：数 Renderer 真正 Present 的次数（开补帧后应≈源帧率×(倍率)）
         long outp = _session.Pump?.OutputPresents ?? 0;
@@ -2099,8 +2439,8 @@ public sealed class MainForm : Form
 
         _stFps.Text = $"FPS {dispFps:F0}" + (lsfgOn && _session.LsfgActive ? (target > 0 ? $" (→{target})" : $" ({_cfg.LsfgGeneratedFrames + 1}x)") : "");
         _stLat.Text = Lang.F("管线 {0:F1} ms", "Pipeline {0:F1} ms", s.PipelineMs);
-        _stRes.Text = $"{_session.Client.FrameWidth}×{_session.Client.FrameHeight}";
-        _stBackend.Text = $"{_session.Client.ActiveVideoCodecName} / {_session.DecoderName}";
+        _stRes.Text = $"{_session.FrameWidth}×{_session.FrameHeight}";
+        _stBackend.Text = $"{_session.ActiveVideoCodecName} / {_session.DecoderName}";
 
         if (_cfg.Hud)
         {
@@ -2116,14 +2456,18 @@ public sealed class MainForm : Form
                 2 => "1:1",
                 _ => Lang.T("保持比例", "Fit"),
             };
-            string cfgInfo = Lang.F("编码 {0} · {1:0.#}M · 限{2}帧 · 清晰{3:0}% · {4}",
-                "Video {0} · {1:0.#}M · cap {2}fps · sharp {3:0}% · {4}",
-                _session.Client.ActiveVideoCodecName, _cfg.Current.VideoBitRate / 1_000_000.0,
-                _cfg.Current.MaxFps, _cfg.Current.Sharpen * 100, scaleTxt)
-                + (_cfg.Current.FsrEnabled ? Lang.T(" · 超分", " · FSR") : "");
+            string cfgInfo = _switchMode
+                ? Lang.F("SysDVR · H.264 720p30 · 清晰{0:0}% · {1}",
+                         "SysDVR · H.264 720p30 · sharp {0:0}% · {1}", _cfg.Current.Sharpen * 100, scaleTxt)
+                  + (_cfg.Current.FsrEnabled ? Lang.T(" · 超分", " · FSR") : "")
+                : Lang.F("编码 {0} · {1:0.#}M · 限{2}帧 · 清晰{3:0}% · {4}",
+                    "Video {0} · {1:0.#}M · cap {2}fps · sharp {3:0}% · {4}",
+                    _session.ActiveVideoCodecName, _cfg.Current.VideoBitRate / 1_000_000.0,
+                    _cfg.Current.MaxFps, _cfg.Current.Sharpen * 100, scaleTxt)
+                  + (_cfg.Current.FsrEnabled ? Lang.T(" · 超分", " · FSR") : "");
             _hud.SetData(dispFps, s.PipelineMs, s.PipelineMaxMs, s.DecodeMs, s.RenderMs, s.BitrateMbps,
                          s.DroppedPackets, _session.Audio.BufferedMs,
-                         _session.Client.FrameWidth, _session.Client.FrameHeight, fgInfo, cfgInfo);
+                         _session.FrameWidth, _session.FrameHeight, fgInfo, cfgInfo);
             _hud.Visible = true;
             PlaceHud();
         }
@@ -2138,7 +2482,7 @@ public sealed class MainForm : Form
             Logger.I($"STATS fps={s.Fps:F1} outfps={_outFps:F1} outp={outp} lsfg={(lsfgOn ? _cfg.LsfgGeneratedFrames + 1 : 0)} target={target} dfps={s.DecodeFps:F1} pipeline={s.PipelineMs:F1}ms peak={s.PipelineMaxMs:F1}ms " +
                      $"decode={s.DecodeMs:F1}ms(dmax={s.DecodeMaxMs:F1}) render={s.RenderMs:F1}ms(rmax={s.RenderMaxMs:F1}) dec={_session.DecoderName} " +
                      $"bitrate={s.BitrateMbps:F2}Mbps drop={s.DroppedPackets} audioBuf={_session.Audio.BufferedMs}ms " +
-                     $"audioUnder={_session.Audio.Underruns} res={_session.Client.FrameWidth}x{_session.Client.FrameHeight}" +
+                     $"audioUnder={_session.Audio.Underruns} res={_session.FrameWidth}x{_session.FrameHeight}" +
                      (pump == null ? "" : $" submit={pump.Submits} present={pump.Presents} skipVis={pump.SkippedInvisible} slow={pump.SlowPresents}"));
         }
     }
@@ -2176,7 +2520,9 @@ public sealed class MainForm : Form
     /// <summary>菜单里「熄灭掌机屏幕」：连接后显示实际状态，未连接时显示默认偏好。</summary>
     private void SyncScreenMenuCheck()
     {
-        if (_miScreenOff != null) _miScreenOff.Checked = _connected ? !_screenOn : _cfg.ScreenOffOnConnect;
+        if (_miScreenOff == null) return;
+        _miScreenOff.Checked = _connected && !_switchMode ? !_screenOn : _cfg.ScreenOffOnConnect;
+        // Switch（SysDVR）不能遥控熄屏：菜单项保持可点，点了底栏红字说明原因
     }
 
     // ---------------- 全屏 ----------------
@@ -2283,19 +2629,25 @@ public sealed class MainForm : Form
 
     internal void TakeScreenshot()
     {
-        if (!_connected || _selectedDevice == null) { Status(Lang.T("未连接，无法截图", "Not connected; cannot take screenshot")); return; }
+        if (_switchMode && _connected)
+        {
+            StatusBad(Lang.T("Switch 上暂不支持截图，请用 Switch 自带的截图键", "Screenshots are not supported on Switch; use the Switch capture button"));
+            return;
+        }
+        if (!_connected || _selectedDevice == null) { StatusBad(Lang.T("未连接，无法截图", "Not connected; cannot take screenshot")); return; }
         try
         {
             string dir = Path.Combine(AppPaths.DataDir, "shots");
             Directory.CreateDirectory(dir);
             string local = Path.Combine(dir, $"shot-{DateTime.Now:yyyyMMdd-HHmmss}.png");
             var r = _adb.Shell(_selectedDevice.Serial, "screencap -p /sdcard/mumulink_shot.png", 15000);
-            if (!r.Ok) { Status(Lang.T("截图失败", "Screenshot failed")); return; }
+            if (!r.Ok) { StatusBad(Lang.T("截图失败", "Screenshot failed")); return; }
             var pull = _adb.Run($"-s {_selectedDevice.Serial} pull /sdcard/mumulink_shot.png \"{local}\"", 20000);
             _adb.Shell(_selectedDevice.Serial, "rm -f /sdcard/mumulink_shot.png", 8000);
-            Status(pull.Ok ? Lang.F("截图已保存：{0}", "Screenshot saved: {0}", local) : Lang.T("截图拉取失败", "Failed to copy screenshot"));
+            if (pull.Ok) StatusOk(Lang.F("截图已保存：{0}", "Screenshot saved: {0}", local));
+            else StatusBad(Lang.T("截图拉取失败", "Failed to copy screenshot"));
         }
-        catch (Exception e) { Logger.E("截图异常", e); Status(Lang.T("截图异常", "Screenshot error")); }
+        catch (Exception e) { Logger.E("截图异常", e); StatusBad(Lang.T("截图异常", "Screenshot error")); }
     }
 
     internal async Task RunSelfTestAsync()
@@ -2306,11 +2658,11 @@ public sealed class MainForm : Form
         try
         {
             await Task.Delay(2500);
-            Log($"设备={_session.Client.DeviceName} 分辨率={_session.Client.FrameWidth}x{_session.Client.FrameHeight} 编码={_session.Client.ActiveVideoCodecName}");
+            Log($"设备={_session.DeviceName} 分辨率={_session.FrameWidth}x{_session.FrameHeight} 编码={_session.ActiveVideoCodecName}");
 
             var sw = Stopwatch.StartNew();
             long frames0 = _session.Stats.TotalFrames;
-            int w = Math.Max(2, _session.Client.FrameWidth), h = Math.Max(2, _session.Client.FrameHeight);
+            int w = Math.Max(2, _session.FrameWidth), h = Math.Max(2, _session.FrameHeight);
             await Task.Run(async () =>
             {
                 bool dir = false;
@@ -2346,7 +2698,7 @@ public sealed class MainForm : Form
             string path = Path.Combine(AppPaths.DataDir, $"selftest-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
             File.WriteAllText(path, report.ToString());
             Logger.I("自检报告: " + path);
-            if (!IsDisposed) BeginInvoke(() => Status(Lang.F("自检完成：{0}", "Self-test finished: {0}", path)));
+            if (!IsDisposed) BeginInvoke(() => StatusOk(Lang.F("自检完成：{0}", "Self-test finished: {0}", path)));
         } catch { }
     }
 
@@ -2532,8 +2884,8 @@ public sealed class MainForm : Form
         if (e.KeyCode == Keys.F11) { ToggleFullscreen(); e.Handled = true; return; }
         if (e.KeyCode == Keys.F9) { ToggleFullscreen(); e.Handled = true; return; }
         if (e.KeyCode == Keys.Escape && _fullscreen) { ToggleFullscreen(); e.Handled = true; return; }
-        if (e.KeyCode == Keys.F1) { _session.SendKey(ControlMsg.ActionDown, AndroidKey.Back); return; }
-        if (e.KeyCode == Keys.F2) { _session.SendKey(ControlMsg.ActionDown, AndroidKey.Home); return; }
+        if (e.KeyCode == Keys.F1) { SendAndroidKey(AndroidKey.Back); return; }
+        if (e.KeyCode == Keys.F2) { SendAndroidKey(AndroidKey.Home); return; }
         if (e.KeyCode == Keys.F3) { SetDeviceScreenOff(_screenOn, persist: false); return; }
         if (!_connected) return;
 

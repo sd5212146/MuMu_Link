@@ -125,6 +125,25 @@ public sealed class AudioPipeline : IDisposable
         }
     }
 
+    private float[] _pcmBuf = Array.Empty<float>();
+
+    /// <summary>
+    /// 直接写入原始 16bit 小端 PCM（SysDVR 音频就是 48kHz/2ch 的 PCM，不经 Opus）。
+    /// 在收包线程上调用。
+    /// </summary>
+    public void OnPcm16(byte[] data, int length, long ptsUs)
+    {
+        if (!Enabled || !_running) return;
+        if (length <= 1) return;
+        int samples = length / 2;
+        if (_channels > 0) samples -= samples % _channels;
+        if (samples <= 0) return;
+        if (_pcmBuf.Length < samples) _pcmBuf = new float[samples];
+        for (int i = 0; i < samples; i++)
+            _pcmBuf[i] = (short)(data[i * 2] | (data[i * 2 + 1] << 8)) / 32768f;
+        Write(_pcmBuf, samples);
+    }
+
     /// <summary>从 OpusHead（CSD）里取采样率与声道数，尽量跟设备端一致。</summary>
     private void ParseOpusHead(byte[] data, int length)
     {

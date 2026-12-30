@@ -13,6 +13,7 @@ public sealed class VideoPanel : Panel
 {
     private static readonly System.Drawing.Font HintTitleFont = new("Microsoft YaHei UI", 15f, FontStyle.Bold);
     private static readonly System.Drawing.Font HintBodyFont = new("Microsoft YaHei UI", 10.5f);
+    private static readonly System.Drawing.Font HintButtonFont = new("Microsoft YaHei UI", 10f);
     private static readonly System.Drawing.Font BusyTitleFont = new("Microsoft YaHei UI", 14f, FontStyle.Bold);
     private static readonly System.Drawing.Font BusyStepFont = new("Microsoft YaHei UI", 11f);
     private static readonly System.Drawing.Font BusyListFont = new("Microsoft YaHei UI", 10f);
@@ -27,11 +28,36 @@ public sealed class VideoPanel : Panel
     private double _busyShown;
     private bool _busyAuto;
     private Bitmap? _buf;
+    // 未连接引导页上按钮的位置（绘制时填、鼠标命中测试时用）与悬停项
+    private readonly List<(Rectangle Rect, int Index)> _hintRects = new();
+    private int _hintHover = -1;
 
     /// <summary>未连接时在画面区显示的提示。断开后不能只留一张黑屏，得告诉用户下一步点哪。</summary>
     public bool ShowHint { get; set; }
     public string HintTitle { get; set; } = "";
     public string HintLines { get; set; } = "";
+
+    /// <summary>未连接引导页上的直达按钮（点一下直接开始连接），没连上时在画面中间显示。</summary>
+    public HintButton[] HintButtons
+    {
+        get => _hintButtons;
+        set
+        {
+            _hintButtons = value ?? Array.Empty<HintButton>();
+            ResetHintHover();
+        }
+    }
+    private HintButton[] _hintButtons = Array.Empty<HintButton>();
+
+    /// <summary>引导页按钮：文本 + 点击回调，Primary 为主按钮（蓝色实心）。</summary>
+    public sealed record HintButton(string Text, Action OnClick, bool Primary = false);
+
+    private void ResetHintHover()
+    {
+        _hintHover = -1;
+        _hintRects.Clear();
+        if (Cursor != Cursors.Default) Cursor = Cursors.Default;
+    }
 
     /// <summary>正在连接/等待时的动态提示（优先于静态占位提示显示）。</summary>
     public bool Busy { get; private set; }
@@ -80,6 +106,7 @@ public sealed class VideoPanel : Panel
         if (progress >= 0) { _busyTarget = Math.Clamp(progress, 0, 1); _busyAuto = false; }
         else { _busyAuto = true; _busyTarget = AutoTarget(); }
         ShowHint = false;
+        ResetHintHover();
         Invalidate();
     }
 
@@ -125,6 +152,21 @@ public sealed class VideoPanel : Panel
             _busySw.Stop();
         }
         ShowHint = false;
+        ResetHintHover();
+    }
+
+    /// <summary>
+    /// 已连接时的临时提示（如 Switch 回桌面没画面）撤掉时不擦屏：
+    /// 等下一帧 GPU 画面直接盖上来，避免闪一下黑。
+    /// </summary>
+    public void ClearHintKeepFrame()
+    {
+        if (!ShowHint && _hintButtons.Length == 0) return;
+        ShowHint = false;
+        HintTitle = "";
+        HintLines = "";
+        _hintButtons = Array.Empty<HintButton>();
+        ResetHintHover();
     }
 
     protected override void Dispose(bool disposing)
@@ -165,19 +207,179 @@ public sealed class VideoPanel : Panel
         e.Graphics.DrawImageUnscaled(_buf!, 0, 0);
     }
 
+    /// <summary>
+    /// 未连接引导页：深色渐变底 + 居中圆角卡片（图标、标题、说明、直达连接按钮）。
+    /// 所有高度都用 TextRenderer.MeasureText 实测，卡片随内容伸缩，高 DPI 下不截字不重叠。
+    /// </summary>
     private void DrawHint(Graphics g)
     {
-        int cy = Math.Max(0, ClientSize.Height / 2);
-        var r1 = new System.Drawing.Rectangle(0, cy - 52, ClientSize.Width, 36);
-        var r2 = new System.Drawing.Rectangle(48, cy - 10, Math.Max(120, ClientSize.Width - 96), 84);
-        const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
+        _hintRects.Clear();
+        int w = ClientSize.Width, h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
 
-        TextRenderer.DrawText(g, HintTitle, HintTitleFont, r1,
-                              System.Drawing.Color.FromArgb(210, 216, 224), center);
-        if (HintLines.Length > 0)
-            TextRenderer.DrawText(g, HintLines, HintBodyFont, r2,
-                                  System.Drawing.Color.FromArgb(150, 158, 170),
-                                  center | TextFormatFlags.WordBreak);
+        using (var bg = new LinearGradientBrush(new Rectangle(0, 0, w, h),
+                   System.Drawing.Color.FromArgb(15, 18, 24), System.Drawing.Color.FromArgb(3, 4, 6),
+                   LinearGradientMode.Vertical))
+            g.FillRectangle(bg, 0, 0, w, h);
+
+        var buttons = _hintButtons;
+        bool hasBody = HintLines.Length > 0;
+        int cardW = Math.Min(Math.Max(280, w - 48), 580);
+        const int padX = 36, padY = 30;
+        int innerW = cardW - padX * 2;
+        const TextFormatFlags wrapCenter = TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+
+        Size titleSize = TextRenderer.MeasureText(g, HintTitle, HintTitleFont, new Size(innerW, 0), wrapCenter);
+        Size bodySize = hasBody ? TextRenderer.MeasureText(g, HintLines, HintBodyFont, new Size(innerW, 0), wrapCenter) : Size.Empty;
+
+        const int iconD = 48, gapIcon = 16, gapTitle = 8, gapBody = 24, btnGap = 10;
+        int btnH = Math.Max(42, TextRenderer.MeasureText(g, "连接", HintButtonFont).Height + 20);
+
+        // 按钮一行放得下就横排；窄窗口或英文长标签放不下就竖排，绝不挤出卡片
+        int[] btnW = new int[buttons.Length];
+        int rowW = 0;
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            btnW[i] = TextRenderer.MeasureText(g, buttons[i].Text, HintButtonFont).Width + 44;
+            rowW += btnW[i] + (i > 0 ? btnGap : 0);
+        }
+        bool stack = buttons.Length > 0 && rowW > innerW;
+        if (stack)
+        {
+            int maxW = 0;
+            foreach (var b in buttons) maxW = Math.Max(maxW, Math.Min(innerW, Math.Max(TextRenderer.MeasureText(g, b.Text, HintButtonFont).Width + 44, 150)));
+            for (int i = 0; i < buttons.Length; i++) btnW[i] = maxW;
+        }
+        int btnBlockH = buttons.Length == 0 ? 0 : stack ? buttons.Length * btnH + (buttons.Length - 1) * btnGap : btnH;
+
+        int contentH = iconD + gapIcon + titleSize.Height + (hasBody ? gapTitle + bodySize.Height : 0)
+                       + (buttons.Length > 0 ? gapBody + btnBlockH : 0);
+        int cardH = contentH + padY * 2;
+        int cardX = Math.Max(0, (w - cardW) / 2);
+        int cardY = Math.Max(12, (h - cardH) / 2);
+
+        var oldSmooth = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var cardPath = RoundRect(new RectangleF(cardX, cardY, cardW, cardH), 14f))
+        using (var cardBrush = new SolidBrush(System.Drawing.Color.FromArgb(21, 24, 30)))
+        using (var cardPen = new Pen(System.Drawing.Color.FromArgb(46, 53, 64), 1f))
+        {
+            g.FillPath(cardBrush, cardPath);
+            g.DrawPath(cardPen, cardPath);
+        }
+
+        // 顶部图标：蓝底渐变圆角方块 + 白色播放三角
+        int ix = cardX + (cardW - iconD) / 2;
+        int iy = cardY + padY;
+        using (var iconPath = RoundRect(new RectangleF(ix, iy, iconD, iconD), 13f))
+        using (var iconBrush = new LinearGradientBrush(new RectangleF(ix, iy, iconD, iconD),
+                   System.Drawing.Color.FromArgb(88, 170, 255), System.Drawing.Color.FromArgb(40, 110, 212),
+                   LinearGradientMode.ForwardDiagonal))
+            g.FillPath(iconBrush, iconPath);
+        using (var tri = new GraphicsPath())
+        {
+            float tx = ix + iconD / 2f, ty = iy + iconD / 2f;
+            tri.AddPolygon(new[]
+            {
+                new PointF(tx - 5.5f, ty - 8.5f), new PointF(tx + 9.5f, ty), new PointF(tx - 5.5f, ty + 8.5f)
+            });
+            using var triBrush = new SolidBrush(System.Drawing.Color.White);
+            g.FillPath(triBrush, tri);
+        }
+        g.SmoothingMode = oldSmooth;
+
+        int y = iy + iconD + gapIcon;
+        TextRenderer.DrawText(g, HintTitle, HintTitleFont, new Rectangle(cardX + padX, y, innerW, titleSize.Height),
+                              System.Drawing.Color.FromArgb(232, 236, 242), wrapCenter);
+        y += titleSize.Height;
+        if (hasBody)
+        {
+            y += gapTitle;
+            TextRenderer.DrawText(g, HintLines, HintBodyFont, new Rectangle(cardX + padX, y, innerW, bodySize.Height),
+                                  System.Drawing.Color.FromArgb(152, 160, 172), wrapCenter);
+            y += bodySize.Height;
+        }
+        if (buttons.Length > 0)
+        {
+            y += gapBody;
+            int bx = stack ? 0 : cardX + (cardW - rowW) / 2;
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                if (stack) bx = cardX + (cardW - btnW[i]) / 2;
+                DrawHintButton(g, buttons[i], i, new Rectangle(bx, y, btnW[i], btnH));
+                if (stack) y += btnH + btnGap; else bx += btnW[i] + btnGap;
+            }
+        }
+    }
+
+    private void DrawHintButton(Graphics g, HintButton b, int index, Rectangle r)
+    {
+        _hintRects.Add((r, index));
+        bool hover = _hintHover == index;
+        System.Drawing.Color fill = b.Primary
+            ? (hover ? System.Drawing.Color.FromArgb(68, 144, 244) : Theme.AccentStrong)
+            : (hover ? Theme.ControlHover : Theme.ControlBack);
+        System.Drawing.Color border = b.Primary
+            ? (hover ? System.Drawing.Color.FromArgb(142, 194, 255) : Theme.Accent)
+            : (hover ? Theme.Accent : Theme.ButtonBorder);
+        System.Drawing.Color text = b.Primary ? System.Drawing.Color.White : Theme.Text;
+
+        var oldSmooth = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = RoundRect(new RectangleF(r.X, r.Y, r.Width, r.Height), 9f))
+        using (var brush = new SolidBrush(fill))
+        using (var pen = new Pen(border, 1.2f))
+        {
+            g.FillPath(brush, path);
+            g.DrawPath(pen, path);
+        }
+        g.SmoothingMode = oldSmooth;
+
+        TextRenderer.DrawText(g, b.Text, HintButtonFont, r, text,
+                              TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+
+    private int HitHint(Point p)
+    {
+        if (!ShowHint || Busy || _hintButtons.Length == 0) return -1;
+        for (int i = _hintRects.Count - 1; i >= 0; i--)
+            if (_hintRects[i].Rect.Contains(p)) return _hintRects[i].Index;
+        return -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int hit = HitHint(e.Location);
+        if (hit == _hintHover) return;
+        _hintHover = hit;
+        Cursor = hit >= 0 ? Cursors.Hand : Cursors.Default;
+        if (ShowHint && !Busy) Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hintHover == -1) return;
+        _hintHover = -1;
+        Cursor = Cursors.Default;
+        if (ShowHint && !Busy) Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        // 引导页按钮自己吃掉这次点击，不当成触摸/双击传下去
+        if (e.Button == MouseButtons.Left && ShowHint && !Busy)
+        {
+            int hit = HitHint(e.Location);
+            if (hit >= 0 && hit < _hintButtons.Length)
+            {
+                ResetHintHover();
+                _hintButtons[hit].OnClick();
+                return;
+            }
+        }
+        base.OnMouseDown(e);
     }
 
     private static GraphicsPath RoundRect(RectangleF r, float radius)

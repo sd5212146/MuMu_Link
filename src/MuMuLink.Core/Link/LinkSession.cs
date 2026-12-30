@@ -4,6 +4,7 @@ using MuMuLink.Core.Input;
 using MuMuLink.Core.Media;
 using MuMuLink.Core.Render;
 using MuMuLink.Core.Scrcpy;
+using MuMuLink.Core.Switch;
 using MuMuLink.Core.Utils;
 
 namespace MuMuLink.Core.Link;
@@ -163,14 +164,30 @@ public sealed class LinkSession : IDisposable
     public AudioPipeline Audio { get; } = new();
     public LinkOptions Options { get; private set; } = new();
     public IntPtr RenderTarget { get; private set; }
-    public bool IsConnected => Client.IsRunning;
+
+    // ---- Switch（SysDVR）会话 ----
+    private SysDvrClient? _sysdvr;
+    private bool _switchMode;
+    private int _acceptPackets = 1;
+
+    /// <summary>当前会话是不是 Switch（SysDVR 网络模式）。</summary>
+    public bool IsSwitchMode => _switchMode;
+    public bool IsConnected => _switchMode ? _sysdvr?.IsRunning == true : Client.IsRunning;
     public RenderPump? Pump => _pump;
     /// <summary>当前解码后端名（ffmpeg-pipe / mf-gpu / mf-sysmem），未连接时为空。</summary>
     public string DecoderName => _decoder?.BackendName ?? "";
 
+    // ---- 对安卓 / Switch 两种来源统一暴露的访问器 ----
+    public string DeviceName => _switchMode ? (_sysdvr?.DeviceName ?? "") : Client.DeviceName;
+    public string Serial => _switchMode ? (_sysdvr?.Serial ?? "") : Client.Serial;
+    public int FrameWidth => _switchMode ? (_sysdvr?.FrameWidth ?? 0) : Client.FrameWidth;
+    public int FrameHeight => _switchMode ? (_sysdvr?.FrameHeight ?? 0) : Client.FrameHeight;
+    public string ActiveVideoCodecName => _switchMode ? (_sysdvr?.ActiveVideoCodecName ?? "") : Client.ActiveVideoCodecName;
+
     public event Action? Connected;
     public event Action<string?>? Disconnected;
     public event Action? FrameArrived;
+    public event Action<int, int>? SessionResized;
 
     /// <summary>auto | avcodec | ffmpeg | mf（auto = 进程内 avcodec，不可用时自动回落 ffmpeg）。</summary>
     public string DecoderBackend { get; set; } = "auto";
@@ -190,6 +207,8 @@ public sealed class LinkSession : IDisposable
     {
         Options = options;
         RenderTarget = hwnd;
+        _switchMode = false;
+        Volatile.Write(ref _acceptPackets, 1);
 
         // 新会话是新的设备端服务，之前的虚拟手柄已不存在，需要重新创建
         lock (_gpLock)
@@ -216,6 +235,47 @@ public sealed class LinkSession : IDisposable
         if (_renderW > 0 && _renderH > 0) _pump.Resize(_renderW, _renderH);
 
         _ = Task.Run(() => SyncDeviceClockAsync(serial, ct), ct);
+        Connected?.Invoke();
+    }
+
+    /// <summary>
+    /// 连接 Nintendo Switch（SysDVR 网络/TCP Bridge 模式）。视频 9911 / 音频 9922，
+    /// 画面固定 1280×720 H.264，音频为 16bit PCM 48kHz 立体声。
+    /// </summary>
+    public async Task StartSwitchAsync(string host, LinkOptions options, IntPtr hwnd,
+                                       IProgress<string>? progress = null, CancellationToken ct = default,
+                                       string? serial = null, string? version = null)
+    {
+        Stop();
+        Options = options;
+        RenderTarget = hwnd;
+        _switchMode = true;
+        Volatile.Write(ref _acceptPackets, 1);
+        _needKeyframe = true;
+        _clockSynced = false;
+
+        var dvr = new SysDvrClient();
+        dvr.VideoPacket += OnVideoPacket;
+        dvr.AudioPacket += OnPcmPacket;
+        dvr.Disconnected += r =>
+        {
+            if (ReferenceEquals(_sysdvr, dvr)) Disconnected?.Invoke(r);
+        };
+        _sysdvr = dvr;
+
+        await dvr.StartAsync(host, options.AudioEnabled, progress, ct, serial, version).ConfigureAwait(false);
+        if (ct.IsCancellationRequested || !dvr.IsRunning) return;
+
+        progress?.Report("正在打开画面…");
+        var (cw, ch) = ClientSizeOf(hwnd);
+        _renderer = new D3D11Renderer(hwnd, cw, ch);
+        ApplyLsfgToRenderer(_renderer);
+        _renderer.UpscaleEnabled = _upscaleEnabled;
+        _renderer.FsrSharpness = _fsrSharpness;
+        _pump = new RenderPump(_renderer, hwnd) { OnPresented = OnPresented };
+        if (_renderW > 0 && _renderH > 0) _pump.Resize(_renderW, _renderH);
+
+        SessionResized?.Invoke(dvr.FrameWidth, dvr.FrameHeight);
         Connected?.Invoke();
     }
 
@@ -268,6 +328,7 @@ public sealed class LinkSession : IDisposable
         _decoder = null;
         _needKeyframe = true;   // 新解码器等下一个 CSD/关键帧再开工，避免花屏
         try { d.FrameReady -= OnDecodedFrame; d.Dispose(); } catch { }
+        SessionResized?.Invoke(w, h);
     }
 
     private int _audioStarted;
@@ -280,14 +341,24 @@ public sealed class LinkSession : IDisposable
         Audio.OnPacket(data, len, config, ptsUs);
     }
 
+    /// <summary>SysDVR 音频：16bit PCM 48kHz 立体声。</summary>
+    private void OnPcmPacket(byte[] data, int len, long ptsUs, long recvTs)
+    {
+        if (Volatile.Read(ref _acceptPackets) == 0) return;
+        if (Interlocked.CompareExchange(ref _audioStarted, 1, 0) == 0)
+            Audio.Start(SysDvrClient.AudioSampleRate, SysDvrClient.AudioChannels);
+        Audio.OnPcm16(data, len, ptsUs);
+    }
+
     private void OnVideoPacket(byte[] data, int len, long ptsUs, bool config, bool key, long recvTs)
     {
+        if (Volatile.Read(ref _acceptPackets) == 0) return;
         Stats.OnPacketReceived(len);
 
         var d = _decoder;
         if (d == null)
         {
-            if (Client.FrameWidth <= 0 || Client.FrameHeight <= 0) return;
+            if (FrameWidth <= 0 || FrameHeight <= 0) return;
 
             // 关键：刚建（或方向切换后重建）的解码器必须从 CSD 或关键帧开始喂。
             // 否则它会拿一个没有参考帧的中间 P 帧去解，屏幕会花好一阵直到下一个 IDR。
@@ -298,7 +369,12 @@ public sealed class LinkSession : IDisposable
                 return;
             }
 
-            d = CreateDecoder(Client.ActiveVideoCodecName, Client.FrameWidth, Client.FrameHeight);
+            d = CreateDecoder(ActiveVideoCodecName, FrameWidth, FrameHeight);
+            if (Volatile.Read(ref _acceptPackets) == 0)
+            {
+                try { d.Dispose(); } catch { }
+                return;
+            }
             _decoder = d;
             d.FrameReady += OnDecodedFrame;
             d.PacketDropped += Stats.OnDropped;
@@ -455,7 +531,7 @@ public sealed class LinkSession : IDisposable
     public bool MapClientPoint(int px, int py, int clientW, int clientH, out int vx, out int vy)
     {
         vx = vy = 0;
-        int w = Client.FrameWidth, h = Client.FrameHeight;
+        int w = FrameWidth, h = FrameHeight;
         if (w <= 0 || h <= 0 || clientW <= 0 || clientH <= 0) return false;
 
         float srcAspect = w / (float)h;
@@ -517,6 +593,7 @@ public sealed class LinkSession : IDisposable
     /// <summary>启用/停用 PC 手柄 -> 安卓虚拟手柄（与键盘当手柄合并到同一个虚拟设备）。</summary>
     public void EnableGamepad(bool enable, int userIndex = 0)
     {
+        if (_switchMode) return;
         lock (_gpLock)
         {
             if (enable)
@@ -551,6 +628,7 @@ public sealed class LinkSession : IDisposable
     /// </summary>
     public void SetKeyGamepad(bool enable, string layout, IReadOnlyDictionary<string, int>? map)
     {
+        if (_switchMode) { _keyGamepadOn = false; return; }
         lock (_gpLock)
         {
             _keyGamepadOn = enable;
@@ -571,6 +649,7 @@ public sealed class LinkSession : IDisposable
     /// </summary>
     public bool HandleKeyGamepad(int vk, bool down)
     {
+        if (_switchMode) return false;
         lock (_gpLock)
         {
             if (!_keyGamepadOn) return false;
@@ -696,6 +775,7 @@ public sealed class LinkSession : IDisposable
 
     public void Stop()
     {
+        Volatile.Write(ref _acceptPackets, 0);
         lock (_gpLock)
         {
             if (_gamepad != null)
@@ -720,6 +800,9 @@ public sealed class LinkSession : IDisposable
         Audio.Stop();
         _audioStarted = 0;
         Client.Stop();
+        var dvr = Interlocked.Exchange(ref _sysdvr, null);
+        try { dvr?.Stop(); } catch { }
+        _switchMode = false;
         _decoder?.Dispose();
         _decoder = null;
         _pump?.Dispose();

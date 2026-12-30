@@ -10,9 +10,11 @@
 
 </div>
 
-> **Download & run (all-in-one package)**: get `MuMuLink-v0.3.5-win-x64.zip` from [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest). Unzip it anywhere and double-click `MuMuLink.exe` — no .NET install, no adb setup needed.
+> **Download & run (all-in-one package)**: get `MuMuLink-v0.5.1-win-x64.zip` from [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest). Unzip it anywhere and double-click `MuMuLink.exe` — no .NET install, no adb setup needed.
 >
 > **Frame generation plugin (separate ZIP)**: the `MuMuLink-LSFG-Lossless-3.2.2.zip` asset on the same page contains the frame-interpolation shader DLL (`Lossless.dll`) the app currently uses. If you want the "Frame generation → Lossless (DLL)" mode, unzip it next to `MuMuLink.exe` (or into `runtime\`) and the app will detect it automatically. You don't need it if you don't use frame generation.
+>
+> **Switch streaming plugin (separate ZIP, third-party)**: the `MuMuLink-SysDVR-v6.3.zip` asset on the same page is SysDVR for modded Nintendo Switch consoles — a third-party open-source project by exelix11 (GPL-2.0), **not written by this project**; it is only repackaged for convenience. You don't need it unless you stream from a Switch.
 >
 > **Illustrated guide**: [`docs/guide.html`](docs/guide.html) — a single-page offline guide (currently Simplified Chinese only): 3-step setup / UI tour / which settings to pick / troubleshooting / printable.
 >
@@ -59,11 +61,12 @@ Handheld screens are small and their speakers are weak. MuMuLink turns the handh
 - Want it sharper or faster: change the **handheld's own resolution** in "Picture → Advanced settings… → Handheld output resolution…" (1.5× / 2× / low / custom), with a one-click "Restore original"
 - Foldables / clamshells work too: in "Picture → Advanced settings… → Mirror display", pick **Auto** (mirrors whichever screen is on — cover screen when closed, inner screen when open, switching automatically), or pin it to the inner or cover screen
 - The handheld's own physical buttons keep working as usual — no detour through the PC, lowest latency
+- Modded Switch is supported too: "Connect → Connect Switch" streams the Switch game picture (720p30) and audio over the third-party SysDVR network mode, with an 11-step illustrated guide built into the dialog; see [`docs/Switch-SysDVR.md`](docs/Switch-SysDVR.md) (Chinese)
 - No root, no app to install on the handheld
 
 ## Download & run (all-in-one package)
 
-1. Open [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) and download `MuMuLink-v0.3.5-win-x64.zip` (~69 MB); unzip the whole folder anywhere (e.g. `D:\MuMuLink\`)
+1. Open [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) and download `MuMuLink-v0.5.1-win-x64.zip` (~69 MB); unzip the whole folder anywhere (e.g. `D:\MuMuLink\`)
 2. Handheld: enable "Developer options → USB debugging", connect it to the PC with a cable, and tap "Allow" in the prompt
 3. Double-click `MuMuLink.exe` → top menu "Connect → Wired connection"
 
@@ -122,7 +125,8 @@ Top menu: **Connect / Picture / Sound / About**; at the far right of the menu ba
 | Keys bound in Key mapping (default `J`=A, `K`=B, `U`=X, `I`=Y…) | Act as handheld gamepad buttons (enable first in "About → Other settings… → Key mapping…"; keys release automatically when the window loses focus, so nothing gets stuck) |
 | `F5` | Wired connection |
 
-**Connect**: Wired connection / Wireless connection / Disconnect / Quick check / (with multiple devices) Switch device.
+**Connect**: Wired connection / Wireless connection / Connect Switch / Disconnect / Quick check / (with multiple devices) Switch device.
+- "Connect Switch": streams a Nintendo Switch (modded + SysDVR network mode) game picture at 720p30 with audio; the upper half of the dialog is an 11-step illustrated guide (6 steps on the Switch + 5 on the PC), the lower half discovers and connects. The Switch-side SysDVR is a third-party open-source project by exelix11 and is available as the `MuMuLink-SysDVR-v6.3.zip` asset on the same release page; see [`docs/Switch-SysDVR.md`](docs/Switch-SysDVR.md) (Chinese);
 - If "Wired connection" finds no device, it opens a four-step illustrated guide with a "Check again" button;
 - "Wireless connection" is one click: remembered address → plug in and enable `adb tcpip` → mDNS discovery; once enabled the first time, you won't need the cable again until the handheld reboots;
 - "Quick check" lists 9 checks (OS / adb / USB channel / device connection / handheld sleep / scrcpy-server / decoder / config / data folder), with a "Fix" button for anything it can repair automatically.
@@ -186,3 +190,5 @@ MuMuLink/
 ## License
 
 The application itself is our own code. The device-side service uses the server component of open-source scrcpy (GPL v3), invoked only as a separate process over its public protocol.
+
+Switch streaming relies on SysDVR (release asset `MuMuLink-SysDVR-v6.3.zip`), a third-party open-source project by exelix11 (<https://github.com/exelix11/SysDVR>), licensed under GPL-2.0 and unrelated to the MuMuLink author. That asset is an unmodified repack of the upstream release archive for convenience.
