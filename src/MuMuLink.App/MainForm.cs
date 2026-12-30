@@ -17,6 +17,10 @@ public sealed class MainForm : Form
 
     private MenuStrip _menu = null!;
     private VideoPanel _video = null!;
+    // 版本号只写在 csproj 的 <Version> 里，这里读出来拼到窗口标题和关于页
+    private static readonly string AppVer =
+        typeof(MainForm).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "";
+
     private StatusStrip _status = null!;
     private ToolStripStatusLabel _stMain = null!, _stFps = null!, _stLat = null!, _stRes = null!, _stBackend = null!;
     private Theme.HudPanel _hud = null!;
@@ -24,18 +28,18 @@ public sealed class MainForm : Form
     private System.Windows.Forms.Timer _uiTimer = null!;
 
     // 菜单项（需要动态改文字/勾选状态）
-    private ToolStripMenuItem _miConnect = null!, _miHud = null!, _miFullscreen = null!, _miPanel = null!,
-                              _miScreenOff = null!, _miDevices = null!, _miScale = null!, _miAutoFit = null!,
-                              _miAutoReconnect = null!, _hudPosItems = null!, _miAudio = null!,
+    private ToolStripMenuItem _miConnect = null!, _miDevices = null!, _miAudio = null!,
                               _miWireless = null!, _miDisconnect = null!;
-    private readonly List<ToolStripMenuItem> _sharpItems = new();
-    private readonly List<ToolStripMenuItem> _screenItems = new();
     // 菜单条右侧的安卓三大金刚键
     private ToolStripButton _btnBack = null!, _btnHome = null!, _btnRecents = null!;
     private readonly Dictionary<ToolStripButton, string> _navGlyphs = new();
-    private readonly List<ToolStripMenuItem> _scaleItems = new();
     private readonly List<ToolStripMenuItem> _deviceItems = new();
+    // 画面 → 一键设置 的子项（用来打勾显示当前档位）
     private readonly List<ToolStripMenuItem> _presetItems = new();
+    // 设置类弹窗（非模态）：同一个弹窗已开着就激活它，不重复开
+    private SettingsDialog? _audioDlg;
+    private PictureAdvancedDialog? _pictureDlg;
+    private OtherSettingsDialog? _otherDlg;
     // 全屏右键菜单：整个生命周期只建一次、只复用不销毁（见 ShowVideoContextMenu 注释）
     private ContextMenuStrip? _videoCtx;
 
@@ -59,7 +63,7 @@ public sealed class MainForm : Form
         if (!string.IsNullOrEmpty(_cli.DecoderBackend)) _cfg.DecoderBackend = _cli.DecoderBackend;
         _autoFitWindow = _cfg.AutoFitWindow;
 
-        Text = Lang.T("MuMu Link - Android / PC 投屏工具", "MuMu Link - Android / PC Screen Mirroring");
+        Text = Lang.T($"MuMu Link - Android / PC 投屏工具（v{AppVer}）", $"MuMu Link - Android / PC Screen Mirroring (v{AppVer})");
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(Math.Max(900, _cfg.WindowWidth), Math.Max(560, _cfg.WindowHeight));
         MinimumSize = new Size(760, 480);
@@ -173,7 +177,7 @@ public sealed class MainForm : Form
         int titleH = title.PreferredSize.Height;
         var subtitle = new Label
         {
-            Text = Lang.T("Android / PC 投屏工具 · v0.1", "Android / PC Screen Mirroring · v0.1"),
+            Text = Lang.T($"Android / PC 投屏工具 · v{AppVer}", $"Android / PC Screen Mirroring · v{AppVer}"),
             AutoSize = true,
             ForeColor = Theme.TextDim,
             BackColor = Color.Transparent,
@@ -396,18 +400,15 @@ public sealed class MainForm : Form
     {
         var root = Top(Lang.T("画面", "Picture"));
 
-        // 一键设置：只给三个档位（映射到内置预设），不知道选什么就留“均衡”。
+        // 一键设置：只给两个最常用的档位（画质 / 速度），各自对应一个内置预设，不用懂参数
         var quick = new ToolStripMenuItem(Lang.T("一键设置", "Quick presets")) { ForeColor = Theme.Text };
         (string Zh, string En, string Preset, string HintZh, string HintEn)[] presets =
         {
             ("画质优先", "Best quality", "高清",
              "画面最清楚（数据量最大）。网络和电脑够好时选它",
              "Sharpest picture (highest bandwidth). Pick when network and PC are fast."),
-            ("均衡", "Balanced", "平衡",
-             "默认：清楚和流畅都兼顾",
-             "Default: good balance of clarity and smoothness."),
             ("速度优先", "Lowest latency", "极限低延迟",
-             "反应最快，最跟手（画面质量略低）",
+             "反应最快、最跟手（画面质量略低）",
              "Fastest response (slightly lower quality)."),
         };
         foreach (var p in presets)
@@ -419,171 +420,19 @@ public sealed class MainForm : Form
                 Tag = p.Preset,
                 ToolTipText = Lang.T(p.HintZh, p.HintEn),
             };
-            it.Click += (_, _) => SelectPreset(p.Preset);
+            it.Click += (_, _) => SelectPreset(p.Preset, Lang.T(p.Zh, p.En));
             _presetItems.Add(it);
             quick.DropDownItems.Add(it);
         }
         root.DropDownItems.Add(quick);
 
-        // 高级设置：画面相关的全部设置都在这个子菜单里（弹窗 + 日常开关）
-        var adv = new ToolStripMenuItem(Lang.T("高级设置", "Advanced")) { ForeColor = Theme.Text };
-        var enc = Item(Lang.T("画面编码…", "Video encoding…"), (_, _) => OpenSettingsDialog("画面"));
-        enc.ToolTipText = Lang.T("码率、帧率、分辨率、方向（改完需重新连接）",
-            "Bitrate, frame rate, resolution, orientation (takes effect after reconnecting)");
-        adv.DropDownItems.Add(enc);
-        var disp = Item(Lang.T("显示效果…", "Display & color…"), (_, _) => OpenSettingsDialog("显示"));
-        disp.ToolTipText = Lang.T("色彩范围、铺满方式、垂直同步、亮度、清晰度",
-            "Color range, scaling, V-Sync, brightness, sharpness");
-        adv.DropDownItems.Add(disp);
-        var res = Item(Lang.T("掌机输出分辨率…", "Device output resolution…"), (_, _) => ShowDeviceResolutionDialog());
-        res.ToolTipText = Lang.T("改掌机自己的显示分辨率：调高更清晰、调低更流畅，可一键恢复原始",
-            "Change the device's own screen resolution: higher = sharper, lower = faster, restorable");
-        adv.DropDownItems.Add(res);
-
-        // 投屏屏幕：折叠屏/翻盖机合盖时内屏是熄的，得改投亮着的外屏，否则看到的画面是死的、点不动
-        var scr = new ToolStripMenuItem(Lang.T("投屏屏幕", "Mirrored screen")) { ForeColor = Theme.Text };
-        scr.ToolTipText = Lang.T("折叠机合盖时自动投外屏、展开时投内屏，也可以指定固定一块",
-            "On foldables switch automatically between cover and main screen, or pin one");
-        (string Zh, string En, string Val, string TipZh, string TipEn)[] screens =
-        {
-            ("自动（哪块屏亮就投哪块）", "Auto (follow the lit screen)", "auto",
-             "折叠机合盖时自动投外屏，展开时自动投内屏（推荐）",
-             "Foldables: cover screen when closed, main screen when opened (recommended)"),
-            ("主屏幕（内屏）", "Main screen", "0",
-             "固定投主屏幕（大屏）", "Always mirror the main (large) screen"),
-            ("外屏（小屏）", "Cover screen", "1",
-             "固定投外屏/副屏（小屏）", "Always mirror the cover (small) screen"),
-        };
-        foreach (var s in screens)
-        {
-            var it = new ToolStripMenuItem(Lang.T(s.Zh, s.En))
-            {
-                CheckOnClick = false,
-                ForeColor = Theme.Text,
-                Tag = s.Val,
-                ToolTipText = Lang.T(s.TipZh, s.TipEn),
-            };
-            it.Click += async (_, _) => await SetScreenTargetAsync(s.Val);
-            _screenItems.Add(it);
-            scr.DropDownItems.Add(it);
-        }
-        adv.DropDownItems.Add(scr);
-        adv.DropDownItems.Add(new ToolStripSeparator());
-
-        _miFullscreen = Item(Lang.T("全屏", "Fullscreen"), (_, _) => ToggleFullscreen());
-        _miFullscreen.ShortcutKeys = Keys.F11;
-        adv.DropDownItems.Add(_miFullscreen);
-
-        _miHud = Item(Lang.T("显示实时数据", "Show live stats"), (_, _) =>
-        {
-            _cfg.Hud = !_cfg.Hud;
-            _miHud.Checked = _cfg.Hud;
-            _hud.Visible = _cfg.Hud && _connected;
-            _cfg.Save();
-        });
-        _miHud.Checked = _cfg.Hud;
-        _miHud.ToolTipText = Lang.T("在画面上叠加帧率、延迟、码率等数据",
-            "Overlay FPS, latency, bitrate and more on the picture");
-        adv.DropDownItems.Add(_miHud);
-
-        var hudPos = new ToolStripMenuItem(Lang.T("实时数据位置", "Live stats position")) { ForeColor = Theme.Text };
-        string[] corners = { Lang.T("左上", "Top left"), Lang.T("右上", "Top right"), Lang.T("左下", "Bottom left"), Lang.T("右下", "Bottom right") };
-        for (int i = 0; i < corners.Length; i++)
-        {
-            int idx = i;
-            var it = new ToolStripMenuItem(corners[i]) { ForeColor = Theme.Text };
-            it.Click += (_, _) =>
-            {
-                _cfg.HudCorner = idx;
-                foreach (ToolStripMenuItem x in hudPos.DropDownItems) x.Checked = x == it;
-                _cfg.Save();
-                PlaceHud();
-            };
-            hudPos.DropDownItems.Add(it);
-        }
-        adv.DropDownItems.Add(hudPos);
-        _hudPosItems = hudPos;
-
-        adv.DropDownItems.Add(new ToolStripSeparator());
-
-        _miScale = new ToolStripMenuItem(Lang.T("画面怎么铺满", "Scaling")) { ForeColor = Theme.Text };
-        _miScale.ToolTipText = Lang.T("画面比窗口小或大时怎么放大缩小", "How the video is fitted into the window");
-        string[] names =
-        {
-            Lang.T("保持比例（两边黑边，不变形）", "Keep aspect ratio (letterbox)"),
-            Lang.T("铺满窗口（会拉伸变形）", "Stretch to fill window"),
-            Lang.T("1:1 像素（不缩放，最清晰）", "1:1 pixels (no scaling, sharpest)"),
-        };
-        for (int i = 0; i < names.Length; i++)
-        {
-            int idx = i;
-            var it = new ToolStripMenuItem(names[i]) { CheckOnClick = false, ForeColor = Theme.Text };
-            it.Click += (_, _) => SetScaleMode(idx);
-            _scaleItems.Add(it);
-            _miScale.DropDownItems.Add(it);
-        }
-        adv.DropDownItems.Add(_miScale);
-
-        _miAutoFit = Item(Lang.T("窗口自动匹配画面比例", "Auto-fit window to picture"), (_, _) =>
-        {
-            _autoFitWindow = !_autoFitWindow;
-            _miAutoFit.Checked = _autoFitWindow;
-            _cfg.AutoFitWindow = _autoFitWindow;
-            _cfg.Save();
-            if (_autoFitWindow) FitWindowToPicture();
-        });
-        _miAutoFit.Checked = _autoFitWindow;
-        _miAutoFit.ToolTipText = Lang.T("让窗口长宽比跟掌机画面一致，去掉黑边",
-            "Resizes the window to match the device's aspect ratio and remove black bars");
-        adv.DropDownItems.Add(_miAutoFit);
-
-        // 清晰度：不说“锐化/unsharp”，用档位，因为用户只会回答“够不够清楚”。
-        var sharp = new ToolStripMenuItem(Lang.T("清晰度", "Sharpness")) { ForeColor = Theme.Text };
-        sharp.ToolTipText = Lang.T("觉得画面发虚就往上调，立即生效", "Increase if the picture looks soft (applies instantly)");
-        string[] sharpNames =
-        {
-            Lang.T("关（最柔）", "Off (softest)"),
-            Lang.T("柔和", "Soft"),
-            Lang.T("标准（推荐）", "Standard (recommended)"),
-            Lang.T("清晰", "Sharp"),
-            Lang.T("很强", "Strong"),
-        };
-        for (int i = 0; i < sharpNames.Length; i++)
-        {
-            float v = SharpLevels[i];
-            var it = new ToolStripMenuItem(sharpNames[i]) { CheckOnClick = false, ForeColor = Theme.Text };
-            it.Click += (_, _) => SetSharpenLevel(v);
-            _sharpItems.Add(it);
-            sharp.DropDownItems.Add(it);
-        }
-        adv.DropDownItems.Add(sharp);
-
-        adv.DropDownItems.Add(new ToolStripSeparator());
-
-        _miPanel = Item(Lang.T("右侧参数面板", "Settings panel"), (_, _) =>
-        {
-            _settings.Visible = !_settings.Visible;
-            _miPanel.Checked = _settings.Visible;
-        });
-        _miPanel.ToolTipText = Lang.T("在窗口右边展开全部参数，随时调整", "Shows the full settings panel on the right side");
-        adv.DropDownItems.Add(_miPanel);
-
-        _miScreenOff = Item(Lang.T("熄灭掌机屏幕（照常投屏）", "Turn device screen off (still streaming)"), async (_, _) =>
-        {
-            _screenOn = !_screenOn;
-            _session.SetScreenPower(_screenOn);
-            _miScreenOff.Checked = !_screenOn;
-            await Task.CompletedTask;
-        });
-        _miScreenOff.ToolTipText = Lang.T("让掌机省电，投屏和操作不受影响", "Saves device power; mirroring and controls keep working");
-        adv.DropDownItems.Add(_miScreenOff);
-
-        adv.DropDownItems.Add(Item(Lang.T("旋转掌机屏幕 90°", "Rotate device screen 90°"), (_, _) => _session.SendSimple(ControlMsg.TypeRotateDevice)));
-
+        // 高级设置：不再套二级菜单，点开就是一个弹窗，画面相关的全部选项都在里面
+        var adv = Item(Lang.T("高级设置…", "Advanced settings…"), (_, _) => OpenPictureAdvancedDialog());
+        adv.ToolTipText = Lang.T("画面编码、显示效果、掌机分辨率、投屏屏幕、实时数据等，点开一个弹窗全都在里面",
+            "Video encoding, display, device resolution, mirrored screen, live stats and more in one dialog");
         root.DropDownItems.Add(adv);
-        root.DropDownItems.Add(Item(Lang.T("快捷检查", "Quick check"), (_, _) => ShowEnvCheck()));
-        UpdateSharpChecks();
     }
+
 
     private void BuildSoundMenu()
     {
@@ -612,10 +461,9 @@ public sealed class MainForm : Form
         _miAudio.Checked = _cfg.Current.AudioEnabled;
         _miAudio.ToolTipText = Lang.T("把掌机的声音通过电脑播放（勾上/取消立即切换，画面会闪一下）", "Play the device sound through this PC (toggles immediately; the picture blinks briefly)");
         root.DropDownItems.Add(_miAudio);
-        var adv = Item(Lang.T("高级设置…", "Audio settings…"), (_, _) => OpenSettingsDialog("声音"));
-        adv.ToolTipText = Lang.T("声音缓冲、延后、音量（立即生效）", "Buffer, delay, volume (applies immediately)");
+        var adv = Item(Lang.T("声音设置…", "Audio settings…"), (_, _) => OpenSettingsDialog("声音"));
+        adv.ToolTipText = Lang.T("打开声音、缓冲、延后、音量（立即生效）", "Enable sound, buffer, delay, volume (applies immediately)");
         root.DropDownItems.Add(adv);
-        root.DropDownItems.Add(Item(Lang.T("快捷检查", "Quick check"), (_, _) => ShowEnvCheck()));
     }
 
     private void BuildAboutMenu()
@@ -625,60 +473,29 @@ public sealed class MainForm : Form
             Lang.T(
             "鼠标：左键按下拖动 = 手指点击/滑动；滚轮 = 滚动\n" +
             "键盘：先点一下画面再按，方向键、字母、数字、Enter、Esc 都会传到掌机\n" +
-            "按键设置：关于 → 高级设置 → 按键设置…，可把电脑键盘当手柄用（支持 Xbox 和 Switch 布局）\n" +
-            "掌机分辨率：画面 → 高级设置 → 掌机输出分辨率…，可调高更清晰或调低更流畅，能一键恢复原始\n" +
-            "投屏屏幕：画面 → 高级设置 → 投屏屏幕，折叠机合盖时自动投外屏、展开投内屏，也可固定选一块\n" +
+            "按键设置：关于 → 其他设置… → 按键设置…，可把电脑键盘当手柄用（支持 Xbox 和 Switch 布局）\n" +
+            "掌机分辨率：画面 → 高级设置… → 掌机输出分辨率…，可调高更清晰或调低更流畅，能一键恢复原始\n" +
+            "投屏屏幕：画面 → 高级设置… → 投屏屏幕，折叠机合盖时自动投外屏、展开投内屏，也可固定选一块\n" +
             "设备按键：菜单最右边的 返回 / 主页 / 多任务（F1 = 返回，F2 = 主页）\n" +
             "全屏：F11 或双击画面进入；全屏时 Esc 退出，右键弹出菜单，鼠标推到屏幕最上方也会浮出菜单（移开 3 秒自动收起）\n" +
             "其他：F3 掌机熄屏，F5 有线连接\n\n" +
-            "不知道选什么就点「画面 → 一键设置 → 均衡」。",
+            "不知道画面怎么调？先点「画面 → 一键设置」，画质优先 / 速度优先选一个；还不够再进「画面 → 高级设置…」细调。",
             "Mouse: hold left button and drag = tap/swipe; wheel = scroll\n" +
             "Keyboard: click the picture first, then arrow keys, letters, digits, Enter, Esc are sent to the device\n" +
-            "Key mapping: About → Advanced → Key mapping… lets the PC keyboard act as a gamepad (Xbox and Switch layouts)\n" +
-            "Device resolution: Picture → Advanced → Device output resolution… (higher = sharper, lower = faster, restorable)\n" +
-            "Mirrored screen: Picture → Advanced → Mirrored screen (foldables follow the lit screen, cover or main; or pin one)\n" +
+            "Key mapping: About → Other settings… → Key mapping… lets the PC keyboard act as a gamepad (Xbox and Switch layouts)\n" +
+            "Device resolution: Picture → Advanced settings… → Device output resolution… (higher = sharper, lower = faster, restorable)\n" +
+            "Mirrored screen: Picture → Advanced settings… → Mirrored screen (foldables follow the lit screen, cover or main; or pin one)\n" +
             "Device keys: Back / Home / Recents at the right of the menu bar (F1 = Back, F2 = Home)\n" +
             "Fullscreen: F11 or double-click to enter; in fullscreen press Esc to exit, right-click for the menu, or move the mouse to the top edge to reveal it (hides after 3s)\n" +
             "Other: F3 device screen off, F5 connect via USB\n\n" +
-            "Not sure what to pick? Use Picture → Quick presets → Balanced."),
+            "Not sure what to tune? Try Picture → Quick presets first (Best quality / Lowest latency); for finer control open Picture → Advanced settings…."),
             Lang.T("帮助", "Help"), MessageBoxButtons.OK, MessageBoxIcon.Information)));
 
-        // 高级设置：整合原先「高级」菜单和诊断类功能，普通用户不用碰
-        var adv = new ToolStripMenuItem(Lang.T("高级设置", "Advanced")) { ForeColor = Theme.Text };
-        adv.DropDownItems.Add(Item(Lang.T("操作设置…", "Controls…"), (_, _) => OpenSettingsDialog("操作")));
-        var keyMap = Item(Lang.T("按键设置…", "Key mapping…"), (_, _) => ShowKeySettingsDialog());
-        keyMap.ToolTipText = Lang.T("把电脑键盘当手柄用：给每个手柄键绑一个键盘按键，支持 Xbox 和 Switch 两种布局",
-            "Use the PC keyboard as a gamepad: bind a key to each button, with Xbox or Switch layout");
-        adv.DropDownItems.Add(keyMap);
-        adv.DropDownItems.Add(Item(Lang.T("掌机行为…", "Device behavior…"), (_, _) => OpenSettingsDialog("设备")));
-        adv.DropDownItems.Add(new ToolStripSeparator());
-
-        _miAutoReconnect = Item(Lang.T("拔线重插后自动重连", "Auto-reconnect after replug"), (_, _) =>
-        {
-            _cfg.AutoReconnect = !_cfg.AutoReconnect;
-            _miAutoReconnect.Checked = _cfg.AutoReconnect;
-            _cfg.Save();
-        });
-        _miAutoReconnect.Checked = _cfg.AutoReconnect;
-        adv.DropDownItems.Add(_miAutoReconnect);
-        adv.DropDownItems.Add(Item(Lang.T("切回仅用数据线", "Switch back to USB only"), async (_, _) => await RestoreUsbAsync()));
-        adv.DropDownItems.Add(new ToolStripSeparator());
-        // 无线的备用入口：普通用户用不到，给爱折腾的人（包括我自己排障）留着
-        adv.DropDownItems.Add(Item(Lang.T("搜索无线掌机", "Discover wireless devices"), async (_, _) => await ConnectByMdnsAsync()));
-        adv.DropDownItems.Add(Item(Lang.T("手输 IP 连接…", "Connect by IP…"), async (_, _) => await ConnectOverNetworkAsync()));
-        adv.DropDownItems.Add(new ToolStripSeparator());
-
-        // 原先「体检」菜单里的诊断项，归到高级设置
-        var test = Item(Lang.T("测延迟和帧率", "Run latency & FPS test"), (_, _) => _ = Task.Run(RunSelfTestAsync));
-        test.ToolTipText = Lang.T("在掌机上自动滑动 10 秒并测延迟，报告存到设置文件夹",
-            "Swipes on the device for 10 seconds and measures latency; report is saved to the data folder");
-        adv.DropDownItems.Add(test);
-        adv.DropDownItems.Add(Item(Lang.T("保存当前画面截图", "Save screenshot"), (_, _) => TakeScreenshot()));
-        adv.DropDownItems.Add(Item(Lang.T("打开日志文件夹", "Open logs folder"), (_, _) => OpenInExplorer(Path.Combine(AppPaths.DataDir, "logs"))));
-        adv.DropDownItems.Add(Item(Lang.T("打开设置文件夹", "Open settings folder"), (_, _) => OpenInExplorer(AppPaths.DataDir)));
-        adv.DropDownItems.Add(new ToolStripSeparator());
-        adv.DropDownItems.Add(Item(Lang.T("保存当前设置", "Save settings now"), (_, _) => { _cfg.Save(); Status(Lang.T("已保存配置", "Settings saved")); }));
-        root.DropDownItems.Add(adv);
+        // 其他设置：不再套二级菜单，原先「高级设置」里的全部内容收进一个弹窗
+        var other = Item(Lang.T("其他设置…", "Other settings…"), (_, _) => OpenOtherSettingsDialog());
+        other.ToolTipText = Lang.T("操作方式、按键设置、掌机行为和排查工具，点开一个弹窗全都在里面",
+            "Controls, key mapping, device behavior and troubleshooting tools in one dialog");
+        root.DropDownItems.Add(other);
 
         root.DropDownItems.Add(new ToolStripSeparator());
 
@@ -709,32 +526,6 @@ public sealed class MainForm : Form
         }
         catch (Exception e) { Logger.W("重启失败: " + e.Message); }
         Close();
-    }
-
-    // ---------------- 清晰度 ----------------
-
-    private static readonly float[] SharpLevels = { 0f, 0.2f, 0.35f, 0.6f, 0.8f };
-
-    private void SetSharpenLevel(float v)
-    {
-        _cfg.Current.Sharpen = v;
-        _session.SetSharpen(v);
-        _settings.LoadFrom(_cfg.Current);
-        _cfg.Save();
-        UpdateSharpChecks();
-        Status(Lang.F("清晰度已调为 {0}", "Sharpness set to {0}", (int)Math.Round(v * 100)));
-    }
-
-    private void UpdateSharpChecks()
-    {
-        float v = _cfg.Current.Sharpen;
-        int best = 0; float bestDiff = float.MaxValue;
-        for (int i = 0; i < SharpLevels.Length; i++)
-        {
-            float d = Math.Abs(SharpLevels[i] - v);
-            if (d < bestDiff) { bestDiff = d; best = i; }
-        }
-        for (int i = 0; i < _sharpItems.Count; i++) _sharpItems[i].Checked = i == best;
     }
 
     private void ShowEnvCheck()
@@ -817,44 +608,51 @@ public sealed class MainForm : Form
 
     private void OpenSettingsDialog(string section)
     {
-        var dlg = new SettingsDialog(_cfg, section, () =>
-        {
-            ApplyProfileToControls(_cfg.Current);
-            ApplyAllSettings();
-            _cfg.Save();
-            SyncMenuChecks();
-            _ = EnsureAudioMatchesSessionAsync();
-        });
+        // 非模态弹窗：同一个弹窗已开着就激活它，不重复开
+        if (_audioDlg is { IsDisposed: false }) { _audioDlg.Activate(); return; }
+        SettingsDialog dlg = null!;
+        dlg = new SettingsDialog(_cfg, section, () => ApplyFromSettingsDialog(dlg.Panel));
+        dlg.FormClosed += (_, _) => { if (ReferenceEquals(_audioDlg, dlg)) _audioDlg = null; };
+        _audioDlg = dlg;
         dlg.Show(this);
     }
 
-    private void SetScaleMode(int mode)
+    private void OpenPictureAdvancedDialog()
     {
-        _cfg.Current.ScaleMode = mode;
-        UpdateScaleChecks();
-        ApplyRenderSettings();
-        _settings.LoadFrom(_cfg.Current);
-        _cfg.Save();
+        if (_pictureDlg is { IsDisposed: false }) { _pictureDlg.Activate(); return; }
+        var dlg = new PictureAdvancedDialog(this);
+        dlg.FormClosed += (_, _) => { if (ReferenceEquals(_pictureDlg, dlg)) _pictureDlg = null; };
+        _pictureDlg = dlg;
+        dlg.Show(this);
     }
 
-    private void UpdateScaleChecks()
+    private void OpenOtherSettingsDialog()
     {
-        for (int i = 0; i < _scaleItems.Count; i++) _scaleItems[i].Checked = i == _cfg.Current.ScaleMode;
+        if (_otherDlg is { IsDisposed: false }) { _otherDlg.Activate(); return; }
+        var dlg = new OtherSettingsDialog(this);
+        dlg.FormClosed += (_, _) => { if (ReferenceEquals(_otherDlg, dlg)) _otherDlg = null; };
+        _otherDlg = dlg;
+        dlg.Show(this);
     }
 
-    private void SelectPreset(string name)
+    /// <summary>设置弹窗每改一项：写回配置、应用到当前会话，并同步右侧面板和菜单勾选。</summary>
+    internal void ApplyFromSettingsDialog(SettingsPanel view)
     {
-        var p = _cfg.GetProfile(name);
-        _cfg.Current = p;
-        foreach (var it in _presetItems) it.Checked = (it.Tag as string) == name;
-        ApplyProfileToControls(p);
+        view.ApplyTo(_cfg.Current);
+        // auto-reconnect 不在 LinkProfile 里，只有弹窗里真有这一项时才覆写
+        if (view.HasSetting("autorc"))
+        {
+            _cfg.AutoReconnect = view.AutoReconnectRequested;
+            _settings._cfgAutoReconnect = _cfg.AutoReconnect;
+        }
         ApplyAllSettings();
-        SyncMenuChecks();          // 换档后把显示方式/清晰度/声音开关的勾选一起刷过来
-        SaveSettings();
-        _ = EnsureAudioMatchesSessionAsync();   // 预设改了声音开关也要落到当前会话上
+        _cfg.Save();
+        SyncMenuChecks();
+        if (_settings.Visible) _settings.LoadFrom(_cfg.Current);
+        _ = EnsureAudioMatchesSessionAsync();
     }
 
-    private void OpenInExplorer(string dir)
+    internal void OpenInExplorer(string dir)
     {
         try
         {
@@ -873,15 +671,101 @@ public sealed class MainForm : Form
         _applyingProfile = true;
         try
         {
-            _settings.LoadFrom(p);
             _settings._cfgAutoReconnect = _cfg.AutoReconnect;
             _settings.LoadFrom(p);
-            UpdateScaleChecks();
             _session.Audio.MaxBufferedMs = p.AudioMaxBufferMs;
             foreach (var it in _presetItems) it.Checked = (it.Tag as string) == p.Name;
         }
         finally { _applyingProfile = false; }
     }
+
+    /// <summary>画面 → 一键设置：把某个内置预设（高清 / 极限低延迟）整体套用并保存。</summary>
+    private void SelectPreset(string name, string label)
+    {
+        var p = _cfg.GetProfile(name);
+        _cfg.Current = p;
+        ApplyProfileToControls(p);
+        ApplyAllSettings();
+        SyncMenuChecks();
+        SaveSettings();
+        _ = EnsureAudioMatchesSessionAsync();
+        Status(Lang.F("已应用「{0}」（编码相关的重新连接后生效）", "Applied \"{0}\" (encoding changes apply after reconnecting)", label));
+    }
+
+    // ---------------- 设置弹窗用的内部入口 ----------------
+
+    internal AppConfig Config => _cfg;
+
+    internal bool AutoFitWindowOn
+    {
+        get => _autoFitWindow;
+        set
+        {
+            _autoFitWindow = value;
+            _cfg.AutoFitWindow = value;
+            _cfg.Save();
+            if (value) FitWindowToPicture();
+        }
+    }
+
+    internal bool SidePanelVisible
+    {
+        get => _settings.Visible;
+        set
+        {
+            _settings.Visible = value;
+            if (value)
+            {
+                _settings._cfgAutoReconnect = _cfg.AutoReconnect;
+                _settings.LoadFrom(_cfg.Current);
+            }
+            else _video.Focus();
+        }
+    }
+
+    internal bool HudOn
+    {
+        get => _cfg.Hud;
+        set
+        {
+            _cfg.Hud = value;
+            _hud.Visible = value && _connected;
+            _cfg.Save();
+            if (value) PlaceHud();
+        }
+    }
+
+    internal int HudCorner
+    {
+        get => _cfg.HudCorner;
+        set
+        {
+            _cfg.HudCorner = Math.Clamp(value, 0, 3);
+            _cfg.Save();
+            PlaceHud();
+        }
+    }
+
+    internal bool DeviceScreenOn
+    {
+        get => _screenOn;
+        set
+        {
+            _screenOn = value;
+            _session.SetScreenPower(value);
+        }
+    }
+
+    internal string ScreenTarget => EffectiveScreenTarget;
+
+    internal void SetScreenTarget(string val) => _ = SetScreenTargetAsync(val);
+
+    internal void RotateDeviceScreen() => _session.SendSimple(ControlMsg.TypeRotateDevice);
+
+    /// <summary>从弹窗里点“进入全屏”：弹窗已关掉后回到主窗口再切。</summary>
+    internal void ToggleFullscreenFromDialog() => ToggleFullscreen();
+
+    internal void ShowStatus(string s) => Status(s);
 
     private void SaveSettings()
     {
@@ -914,7 +798,7 @@ public sealed class MainForm : Form
         _session.SetKeyGamepad(_cfg.KeyGamepadEnabled, _cfg.GamepadLayout, KeyGamepadConfig.Resolve(_cfg));
     }
 
-    private void ShowKeySettingsDialog()
+    internal void ShowKeySettingsDialog(IWin32Window? owner = null)
     {
         _session.ReleaseGamepadKeys();
         using var dlg = new KeyGamepadDialog(_cfg, () =>
@@ -923,12 +807,12 @@ public sealed class MainForm : Form
             _session.ReleaseGamepadKeys();
             ApplyGamepadSettings();
         });
-        dlg.ShowDialog(this);
+        dlg.ShowDialog(owner ?? this);
         _session.ReleaseGamepadKeys();
         _video.Focus();
     }
 
-    private void ShowDeviceResolutionDialog()
+    internal void ShowDeviceResolutionDialog(IWin32Window? owner = null)
     {
         string? serial = _selectedDevice?.Serial;
         if (string.IsNullOrEmpty(serial)) serial = _session.Client.Serial;
@@ -938,14 +822,14 @@ public sealed class MainForm : Form
         }
         if (string.IsNullOrEmpty(serial))
         {
-            Notice.Show(this,
+            Notice.Show(owner ?? this,
                 Lang.T("改分辨率改的是掌机本身，得先连上掌机。\n\n插好数据线，点「连接 → 有线连接」上来后再试。",
                        "Resolution is a device setting, so the device must be connected first.\n\nPlug in the USB cable, then use Connect → USB to connect."),
                 Lang.T("掌机输出分辨率", "Device output resolution"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         using var dlg = new DeviceResolutionDialog(_adb, _cfg, serial);
-        dlg.ShowDialog(this);
+        dlg.ShowDialog(owner ?? this);
         _video.Focus();
     }
 
@@ -955,7 +839,6 @@ public sealed class MainForm : Form
         _session.RendererSettings(p.VSync ? false : true, p.ScaleMode, p.ColorMode, p.Brightness, p.Contrast, p.Saturation);
         _session.SetSharpen(p.Sharpen);
         _session.SetTearing(p.AllowTearing);
-        UpdateScaleChecks();
     }
 
     private void ApplyAudioSettings()
@@ -1028,12 +911,6 @@ public sealed class MainForm : Form
     private string EffectiveScreenTarget =>
         string.IsNullOrWhiteSpace(_screenCliOverride) ? _cfg.ScreenTarget : _screenCliOverride!;
 
-    private void UpdateScreenChecks()
-    {
-        string cur = EffectiveScreenTarget;
-        foreach (var it in _screenItems) it.Checked = string.Equals(it.Tag as string, cur, StringComparison.OrdinalIgnoreCase);
-    }
-
     /// <summary>根据设置算出会话要用的 display id：固定值要先确认设备上真有这块屏，否则回退到当前亮屏的那块。</summary>
     private int ResolveDisplayId(string? serial)
     {
@@ -1057,7 +934,6 @@ public sealed class MainForm : Form
         _screenCliOverride = null;
         _cfg.ScreenTarget = val;
         _cfg.Save();
-        UpdateScreenChecks();
         if (!_connected)
         {
             Status(val == "auto"
@@ -1300,7 +1176,7 @@ public sealed class MainForm : Form
         if (!_connected) Status(Lang.F("发现 {0} 台掌机，已选 {1}", "Found {0} device(s), selected {1}", list.Count, pick.Model));
     }
 
-    private async Task ConnectOverNetworkAsync()
+    internal async Task ConnectOverNetworkAsync()
     {
         // IP 和端口分开填（以前一个框“IP[:端口]”，用户会把冒号写错位置）
         string initIp = _cfg.WifiIp ?? Environment.GetEnvironmentVariable("MUMULINK_DEVICE_IP") ?? "";
@@ -1507,7 +1383,7 @@ public sealed class MainForm : Form
     /// mDNS 只能“发现”，不能把掌机变成无线。实测本机：`adb tcpip` 开的方式不会广播 mDNS，
     /// 只有掌机开了 Android 11+ “无线调试”才会出现——所以这条路只当补充，不做主路径。
     /// </summary>
-    private async Task ConnectByMdnsAsync()
+    internal async Task ConnectByMdnsAsync()
     {
         string[] steps =
         {
@@ -1689,7 +1565,7 @@ public sealed class MainForm : Form
         await ConnectWirelessAsync(ip, WirelessPort, steps, connectStep: 2, openStep: 3);
     }
 
-    private async Task RestoreUsbAsync()
+    internal async Task RestoreUsbAsync()
     {
         AdbDevice? dev = null;
         await Task.Run(() => dev = _selectedDevice ?? _adb.ListDevices().FirstOrDefault(d => d.State == "device"));
@@ -1760,7 +1636,6 @@ public sealed class MainForm : Form
             Status(Lang.F("已连接 {0}", "Connected to {0}", dev.Model));
             ClearScreenHint();
             _miDisconnect.Enabled = true;      // 菜单项固定叫“断开连接”，不改文字
-            _miScreenOff.Checked = false;
             SetNavEnabled(true);
             _hud.Visible = _cfg.Hud;
             _video.Focus();
@@ -1906,17 +1781,10 @@ public sealed class MainForm : Form
         _hud.Location = new Point(Math.Max(margin, x), Math.Max(margin, y));
     }
 
-    /// <summary>同步菜单上“画面显示方式 / HUD 位置”的勾选。</summary>
+    /// <summary>同步菜单上「使用设备声音」的勾选（其余开关都在设置弹窗里）。</summary>
     private void SyncMenuChecks()
     {
-        UpdateScaleChecks();
-        UpdateSharpChecks();
-        UpdateScreenChecks();
         if (_miAudio != null) _miAudio.Checked = _cfg.Current.AudioEnabled;
-        if (_hudPosItems?.DropDownItems.Count == 4 && _cfg.HudCorner >= 0 && _cfg.HudCorner < 4)
-        {
-            for (int i = 0; i < 4; i++) if (_hudPosItems.DropDownItems[i] is ToolStripMenuItem mi) mi.Checked = i == _cfg.HudCorner;
-        }
     }
 
     // ---------------- 全屏 ----------------
@@ -1933,7 +1801,6 @@ public sealed class MainForm : Form
             WindowState = FormWindowState.Normal;
             Bounds = Screen.FromControl(this).Bounds;
             _fullscreen = true;
-            _miFullscreen.Checked = true;
             EnterOverlayMenu();
         }
         else
@@ -1944,7 +1811,6 @@ public sealed class MainForm : Form
             WindowState = _prevWindow;
             ClientSize = _prevSize;
             _fullscreen = false;
-            _miFullscreen.Checked = false;
         }
         _video.Focus();
         _session.NotifyRenderSize(_video.ClientSize.Width, _video.ClientSize.Height);
@@ -2023,7 +1889,7 @@ public sealed class MainForm : Form
 
     // ---------------- 截图 / 自检 ----------------
 
-    private void TakeScreenshot()
+    internal void TakeScreenshot()
     {
         if (!_connected || _selectedDevice == null) { Status(Lang.T("未连接，无法截图", "Not connected; cannot take screenshot")); return; }
         try
@@ -2040,7 +1906,7 @@ public sealed class MainForm : Form
         catch (Exception e) { Logger.E("截图异常", e); Status(Lang.T("截图异常", "Screenshot error")); }
     }
 
-    private async Task RunSelfTestAsync()
+    internal async Task RunSelfTestAsync()
     {
         var report = new System.Text.StringBuilder();
         void Log(string line) { report.AppendLine(line); Logger.I("SELFTEST " + line); }

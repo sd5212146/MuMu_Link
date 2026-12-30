@@ -438,22 +438,36 @@ internal static class ServicePrompt
 }
 
 /// <summary>
-/// 单项设置弹窗：从顶部菜单打开，只装对应的一组参数，改完即时生效。
+/// 设置类弹窗的公共外壳：顶部一句大白话说明 + 中间可滚动的 SettingsPanel（支持 1～2 列并排）+ 底部按钮条。
+/// 一列竖着排太长难看，多列并排后高度减半、分类一眼看完；
+/// 高度按内容实际需要算（取最高的那一列）；
+/// 非模态 Show(owner) 时 CenterParent 不生效（所以声音设置弹窗会跑到程序外面），这里手动居中到主窗口。
 /// </summary>
-internal sealed class SettingsDialog : Form
+internal abstract class SettingsForm : Form
 {
-    private readonly SettingsPanel _view;
-    private readonly AppConfig _cfg;
-    private readonly Action _applied;
+    protected const int ColumnW = 444;
+    private const int BottomH = 54;
+    protected readonly SettingsPanel View;
+    private readonly SettingsPanel[] _cols;
+    private readonly int _dialogW;
+    private readonly Label _hint;
+    private readonly Panel _bottom;
 
-    public SettingsDialog(AppConfig cfg, string section, Action applied)
+    /// <summary>弹窗关闭后要执行的动作（例如进入全屏、开始扫描无线设备），交给主窗口继续处理。</summary>
+    public Action? AfterClose { get; set; }
+
+    public SettingsPanel Panel => View;
+
+    /// <summary>多列弹窗里取第 i 列（0 = 第一列，也就是 View）。</summary>
+    protected SettingsPanel Col(int i) => _cols[i];
+
+    protected SettingsForm(string title, string hint, int columns = 1)
     {
-        _cfg = cfg;
-        _applied = applied;
-
-        Text = Lang.T(SectionName(section) + "设置", SectionName(section) + " settings");
+        columns = Math.Clamp(columns, 1, 2);
+        _dialogW = ColumnW * columns;
+        Text = title;
         FormBorderStyle = FormBorderStyle.FixedDialog;
-        StartPosition = FormStartPosition.CenterParent;
+        StartPosition = FormStartPosition.Manual;
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
@@ -461,46 +475,132 @@ internal sealed class SettingsDialog : Form
         ForeColor = Theme.Text;
         Font = Theme.UiFont;
         AutoScaleMode = AutoScaleMode.None;
-        ClientSize = new Size(444, 460);
 
-        _view = new SettingsPanel
+        // 顶部说明按实际字体量高度，高 DPI / 英文文案下也不会被裁
+        const int padX = 16, padTop = 14, padBottom = 8;
+        var measured = TextRenderer.MeasureText(hint, Theme.UiFont, new Size(_dialogW - padX * 2, 0),
+                                                TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+        int hintH = padTop + Math.Max(18, measured.Height) + padBottom;
+        _hint = new Label
         {
-            Dock = DockStyle.Fill,
-            Width = 444,
-        };
-        _view.Build(section);
-        _view.LoadFrom(cfg.Current);
-        _view.Changed += () =>
-        {
-            _view.ApplyTo(_cfg.Current);
-            _applied();
-        };
-
-        // 顶部一句大白话先说清“这页管什么、改完要不要重连”，比让人猜选项强
-        var hint = new Label
-        {
-            Text = SectionHint(section),
+            Text = hint,
             AutoSize = false,
             Dock = DockStyle.Top,
-            Height = 46,
-            Padding = new Padding(16, 14, 16, 0),
+            Height = hintH,
+            Padding = new Padding(padX, padTop, padX, 0),
             ForeColor = Theme.TextDim,
+            BackColor = Color.Transparent,
             UseMnemonic = false,
         };
 
-        // 底部按钮条：按钮靠右，和 Notice 弹窗保持一致
-        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 54, BackColor = Theme.BarBack };
-        var close = Theme.MakeButton(Lang.T("关闭", "Close"), 92);
-        close.Location = new Point(bottom.Width - close.Width - 16, 12);
-        bottom.Controls.Add(close);
-        bottom.Resize += (_, _) => close.Location = new Point(bottom.ClientSize.Width - close.Width - 16, (bottom.Height - close.Height) / 2);
+        // 底部按钮条：顶部细分隔线 + 主按钮靠右
+        _bottom = new Panel { Dock = DockStyle.Bottom, Height = BottomH, BackColor = Theme.BarBack };
+        _bottom.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Line);
+            e.Graphics.DrawLine(pen, 0, 0, _bottom.Width, 0);
+        };
+        var close = Theme.MakeButton(Lang.T("完成", "Done"), 96, true);
         close.Click += (_, _) => Close();
+        _bottom.Controls.Add(close);
+        _bottom.Resize += (_, _) =>
+            close.Location = new Point(_bottom.ClientSize.Width - close.Width - 16, (_bottom.Height - close.Height) / 2);
+
+        // 内容区：1～2 列等宽并排，每列都是一个完整的 SettingsPanel（各自一个竖向流式布局）
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = columns,
+            RowCount = 1,
+            BackColor = Theme.PanelBack,
+            Margin = new Padding(0),
+            Padding = new Padding(0),
+        };
+        for (int i = 0; i < columns; i++)
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / columns));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+        _cols = new SettingsPanel[columns];
+        for (int i = 0; i < columns; i++)
+        {
+            // Margin 必须为 0：默认 3px 会把单元格挤小，导致每列出现横向/竖向滚动条
+            var p = new SettingsPanel { Dock = DockStyle.Fill, Width = ColumnW, Margin = new Padding(0) };
+            // 两列之间画一条细分隔线（只能画在子控件自己身上，父容器会被子控件盖住）
+            if (i > 0) p.Paint += (_, e) =>
+            {
+                using var pen = new Pen(Theme.Line);
+                e.Graphics.DrawLine(pen, 0, 0, 0, p.Height);
+            };
+            _cols[i] = p;
+            grid.Controls.Add(p, i, 0);
+        }
+        View = _cols[0];
 
         // 规则：Fill 的控件必须第一个加，否则会被 Top/Bottom 挤掉（L-16）
-        Controls.Add(_view);
-        Controls.Add(bottom);
-        Controls.Add(hint);
+        Controls.Add(grid);
+        Controls.Add(_bottom);
+        Controls.Add(_hint);
+
+        Load += (_, _) => CenterOnOwner();
         Shown += (_, _) => Theme.DarkTitleBar(this);
+    }
+
+    /// <summary>按内容实际高度定弹窗高度（取最高的那一列）；太高封顶，中间滚动。</summary>
+    protected void FinishLayout()
+    {
+        int screenH = Screen.PrimaryScreen?.WorkingArea.Height ?? 900;
+        int maxViewH = Math.Max(160, screenH - 260);
+        int content = 72;
+        foreach (var c in _cols) content = Math.Max(content, c.ContentHeight);
+        int viewH = Math.Clamp(content, 72, maxViewH);
+        ClientSize = new Size(_dialogW, _hint.Height + viewH + BottomH);
+    }
+
+    /// <summary>居中到主窗口（如果没有所属窗口则居中到屏幕），并保证不跑出工作区。</summary>
+    private void CenterOnOwner()
+    {
+        var owner = Owner;
+        Rectangle area = owner is { IsDisposed: false, Visible: true }
+            ? owner.Bounds
+            : (Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720));
+        int x = area.Left + (area.Width - Width) / 2;
+        int y = area.Top + (area.Height - Height) / 2;
+        var wa = Screen.FromRectangle(area).WorkingArea;
+        x = Math.Clamp(x, wa.Left, Math.Max(wa.Left, wa.Right - Width));
+        y = Math.Clamp(y, wa.Top, Math.Max(wa.Top, wa.Bottom - Height));
+        Location = new Point(x, y);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+        var act = AfterClose;
+        AfterClose = null;
+        if (act == null) return;
+        if (Owner is { IsDisposed: false } owner) owner.BeginInvoke(act);
+        else act();
+    }
+}
+
+/// <summary>
+/// 单项设置弹窗：从顶部菜单打开，只装对应的一组参数，改完即时生效。
+/// </summary>
+internal sealed class SettingsDialog : SettingsForm
+{
+    private readonly AppConfig _cfg;
+
+    public SettingsDialog(AppConfig cfg, string section, Action applied) : base(
+        Lang.T(SectionName(section) + "设置", SectionName(section) + " settings"), SectionHint(section))
+    {
+        _cfg = cfg;
+        View.Build(section);
+        View.LoadFrom(cfg.Current);
+        View.Changed += () =>
+        {
+            View.ApplyTo(_cfg.Current);
+            applied();
+        };
+        FinishLayout();
     }
 
     private static string SectionName(string section) => section switch

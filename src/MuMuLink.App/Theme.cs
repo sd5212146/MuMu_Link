@@ -104,17 +104,15 @@ internal static class Theme
 
     public static Button MakeButton(string text, int w, bool primary = false)
     {
-        var b = new Button
+        var b = new RoundedButton
         {
             Text = text,
             Size = new Size(w, 30),
-            FlatStyle = FlatStyle.Flat,
             BackColor = primary ? AccentStrong : ControlBack,
             ForeColor = primary ? Color.White : Text,
             Font = UiFont,
             Margin = new Padding(5, 3, 0, 0),
             TextAlign = ContentAlignment.MiddleCenter,
-            UseVisualStyleBackColor = false,
         };
         b.FlatAppearance.BorderColor = primary ? Accent : Line;
         b.FlatAppearance.BorderSize = 1;
@@ -196,6 +194,68 @@ internal static class Theme
         p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
         p.CloseFigure();
         return p;
+    }
+
+    /// <summary>
+    /// 自绘圆角按钮：统一深色界面下的按钮观感（默认 Flat 按钮是直角、hover 也不明显）。
+    /// 颜色仍从 BackColor / ForeColor / FlatAppearance 读取，所以调用方照旧改属性即可。
+    /// </summary>
+    internal sealed class RoundedButton : Button
+    {
+        private bool _hover, _down;
+
+        public RoundedButton()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            UseVisualStyleBackColor = false;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _down = true; Invalidate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnBackColorChanged(EventArgs e) { Invalidate(); base.OnBackColorChanged(e); }
+        protected override void OnForeColorChanged(EventArgs e) { Invalidate(); base.OnForeColorChanged(e); }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Color parentBack = Parent != null && Parent.BackColor != Color.Transparent ? Parent.BackColor : WindowBack;
+            g.Clear(parentBack);
+
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            Color back = BackColor;
+            Color border = FlatAppearance.BorderColor;
+            if (!Enabled) { back = SectionBack; border = Line; }
+            else if (_down) back = FlatAppearance.MouseDownBackColor;
+            else if (_hover) back = FlatAppearance.MouseOverBackColor;
+
+            using var path = RoundedPath(r, 6);
+            using var brush = new SolidBrush(back);
+            using var pen = new Pen(border);
+            g.FillPath(brush, path);
+            g.DrawPath(pen, path);
+
+            if (Focused && ShowFocusCues)
+            {
+                using var fr = RoundedPath(Rectangle.Inflate(r, -3, -3), 4);
+                using var fp = new Pen(Color.FromArgb(170, Accent));
+                g.DrawPath(fp, fr);
+            }
+
+            Color fg = Enabled ? ForeColor : TextDim;
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
     }
 
     /// <summary>

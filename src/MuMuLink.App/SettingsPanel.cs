@@ -34,7 +34,8 @@ internal sealed class SectionLabel : Label
 public sealed class SettingsPanel : Panel
 {
     private const int ValueW = 56;
-    private const int RowW = 406;
+    // 398：面板宽 444，减去左右内边距和可能的竖向滚动条（26）后仍能放下，不会出现横向滚动条
+    private const int RowW = 398;
 
     private readonly Dictionary<string, Control> _byKey = new();
     private readonly FlowLayoutPanel _flow;
@@ -64,7 +65,7 @@ public sealed class SettingsPanel : Panel
         Theme.EnableDarkScrollbars(_flow);
     }
 
-    private TableLayoutPanel AddSection(string title)
+    public TableLayoutPanel AddSection(string title)
     {
         var head = new SectionLabel
         {
@@ -79,10 +80,9 @@ public sealed class SettingsPanel : Panel
         var t = new TableLayoutPanel
         {
             Width = RowW,
-            ColumnCount = 3,
-            // GrowOnly：纵向自动长高装下所有行，但不会把列宽缩回去（否则标签会被裁）
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowOnly,
+            // 不用 AutoSize（它会把表缩到内容宽度，下拉框就变得很短）：
+            // 宽固定 RowW，高由 Row() 按行数设置
+            AutoSize = false,
             BackColor = System.Drawing.Color.Transparent,
             Padding = new Padding(2, 2, 2, 4),
             Margin = new Padding(0),
@@ -112,19 +112,30 @@ public sealed class SettingsPanel : Panel
         t.Controls.Add(name, 0, r);
         input.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         t.Controls.Add(input, 1, r);
-        value.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        value.ForeColor = Theme.Value;
-        value.TextAlign = ContentAlignment.MiddleRight;
-        value.Font = Theme.Mono;
-        t.Controls.Add(value, 2, r);
+        // 下拉框和按钮右边没有数值要显示，直接横跨两列占满剩余宽度，
+        // 否则文字会被截断成 "H.265（默…"。
+        bool span = input is ComboBox or Button;
+        if (span)
+        {
+            t.SetColumnSpan(input, 2);
+        }
+        else
+        {
+            value.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            value.ForeColor = Theme.Value;
+            value.TextAlign = ContentAlignment.MiddleRight;
+            value.Font = Theme.Mono;
+            t.Controls.Add(value, 2, r);
+        }
         t.RowCount = r + 1;
+        t.Height = t.Padding.Top + t.Padding.Bottom + 32 * t.RowCount;
 
         // 鼠标停上去就用人话解释这一行是干什么的
         if (!string.IsNullOrEmpty(tip))
         {
             _tip.SetToolTip(name, tip!);
             _tip.SetToolTip(input, tip!);
-            _tip.SetToolTip(value, tip!);
+            if (!span) _tip.SetToolTip(value, tip!);
         }
     }
 
@@ -144,6 +155,78 @@ public sealed class SettingsPanel : Panel
     }
 
     private Label MakeValue() => new() { AutoSize = false, Text = "" };
+
+    /// <summary>弹窗里额外加一行：左边标签，右边放按钮等固定宽度控件（不拉伸）。</summary>
+    public void AddActionRow(TableLayoutPanel t, string label, Control control, string? tip = null)
+    {
+        Row(t, label, control, MakeValue(), tip);
+        control.Anchor = AnchorStyles.Left;
+    }
+
+    /// <summary>弹窗里额外加一个开关行（不进 _byKey，改完由回调自己处理）。</summary>
+    public CheckBox AddExtraCheck(TableLayoutPanel t, string label, bool val, Action<bool> onChanged, string? tip = null)
+    {
+        var cb = new CheckBox
+        {
+            Text = "",
+            Checked = val,
+            AutoSize = false,
+            ForeColor = Theme.Text,
+            BackColor = System.Drawing.Color.Transparent,
+            Anchor = AnchorStyles.Left,
+            Size = new Size(22, 22),
+        };
+        cb.CheckedChanged += (_, _) => { if (!_suppress) onChanged(cb.Checked); };
+        Row(t, label, cb, MakeValue(), tip);
+        return cb;
+    }
+
+    /// <summary>弹窗里额外加一个下拉选择行（不进 _byKey，改完由回调自己处理）。</summary>
+    public ComboBox AddExtraCombo(TableLayoutPanel t, string label, string[] items, int idx, Action<int> onChanged, string? tip = null)
+    {
+        var cmb = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.ControlBack,
+            ForeColor = Theme.Text,
+            Font = Theme.UiFont,
+        };
+        cmb.Items.AddRange(items);
+        cmb.SelectedIndex = Math.Clamp(idx, 0, items.Length - 1);
+        cmb.SelectedIndexChanged += (_, _) => { if (!_suppress) onChanged(cmb.SelectedIndex); };
+        Row(t, label, cmb, MakeValue(), tip);
+        return cmb;
+    }
+
+    /// <summary>
+    /// 内容实际需要的高度：弹窗按它决定高度，避免只有几行却空一大截。
+    /// 不依赖布局引擎（弹窗构造函数里控件还没取句柄，AutoSize 算不准）：
+    /// 表格每行固定 32，直接按 RowStyles 累加。
+    /// </summary>
+    public int ContentHeight
+    {
+        get
+        {
+            int y = Padding.Top + _flow.Padding.Top;
+            foreach (Control c in _flow.Controls)
+            {
+                int h;
+                if (c is TableLayoutPanel t)
+                {
+                    h = t.Padding.Top + t.Padding.Bottom;
+                    foreach (RowStyle rs in t.RowStyles)
+                        h += (int)Math.Max(20, rs.Height);
+                }
+                else h = c.Height;
+                y += h + c.Margin.Top + c.Margin.Bottom;
+            }
+            return y + _flow.Padding.Bottom + Padding.Bottom + 4;
+        }
+    }
+
+    /// <summary>面板里是否有某项设置（弹窗只建了部分分组时用来判断）。</summary>
+    public bool HasSetting(string key) => _byKey.ContainsKey(key);
 
     /// <summary>滑块行。滑块本身存整数，除以 divisor 得到真实值；比如 0-100 代表 0-1.0。</summary>
     private void Slider(TableLayoutPanel t, string key, string label, int min, int max, double real, double divisor,
@@ -296,12 +379,12 @@ public sealed class SettingsPanel : Panel
             Combo(s4, "scale", Lang.T("画面怎么铺满", "Scaling mode"),
                 new[]
                 {
-                    Lang.T("保持比例（两边留黑边）", "Keep aspect ratio (letterbox)"),
+                    Lang.T("保持比例（留黑边）", "Keep aspect ratio (letterbox)"),
                     Lang.T("铺满窗口（会拉伸）", "Stretch to fill window"),
                     Lang.T("1:1 像素（最清晰）", "1:1 pixels (sharpest)"),
                 }, 0,
-                Lang.T("怕画面变形就选“保持比例”；想让窗口贴合画面比例，在「画面 → 高级设置」勾上“窗口自动变成掌机的长宽比”。",
-                       "Keep aspect ratio avoids distortion. To fit the window to the video, enable window auto-fit in Picture → Advanced."));
+                Lang.T("怕画面变形就选“保持比例”；想让窗口贴合画面比例，在「画面 → 高级设置…」里勾上“窗口自动匹配画面比例”。",
+                       "Keep aspect ratio avoids distortion. To fit the window to the video, enable auto-fit in Picture → Advanced settings…."));
             Check(s4, "vsync", Lang.T("垂直同步（防撕裂）", "V-Sync (anti-tearing)"), false,
                 Lang.T("关掉最跟手（延迟最低）。只有快速拖动时画面明显上下错位，才建议打开。",
                        "Off gives the lowest latency. Enable only if tearing is obvious while panning."));
