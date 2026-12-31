@@ -8,12 +8,15 @@ namespace MuMuLink.Core.Media;
 /// <summary>
 /// 声音通路：设备端送来的 OPUS 包 → 解码成 PCM → 写进环形缓冲 → WASAPI 共享模式播放。
 /// 播放线程按固定周期来取数据，取不到就补静音（宁可短暂静音也不要让时钟停摆导致不同步）。
+/// 关键：先攒够一段“缓冲垫”（预填充）再开始消费，让稳态缓冲停在垫的高度，
+/// 这样收包线程偶发迟到/被渲染线程抢 CPU 时缓冲不会见底，消除持续 underrun（听感=卡顿/断续/机器人声）。
 /// </summary>
 public sealed class AudioPipeline : IDisposable
 {
     private const int CapacityMs = 2000;
 
     private readonly object _gate = new();
+    private readonly object _lifeLock = new();   // 串行化 Start/Stop（收包线程与 UI 线程可能并发调 Start）
     private float[] _ring = Array.Empty<float>();
     private int _head, _tail;                 // head=写位置 tail=读位置
     private int _sampleRate = 48000;
@@ -28,6 +31,8 @@ public sealed class AudioPipeline : IDisposable
     private long _underruns;
     private long _trimmed;
     private bool _running;
+    private int _cushionFloats;      // 预填充目标（浮点数）：攒够这么多才开始消费
+    private bool _primed;            // 是否已攒够缓冲垫
 
     public bool Enabled { get; set; } = true;
     /// <summary>期望的播放缓冲（毫秒）。越小越跟手，但太小有爆音风险。</summary>
@@ -56,37 +61,55 @@ public sealed class AudioPipeline : IDisposable
 
     public void Start(int sampleRate, int channels)
     {
-        Stop();
-
-        _sampleRate = sampleRate <= 0 ? 48000 : sampleRate;
-        _channels = channels <= 0 ? 2 : channels;
-        _ringFloats = _sampleRate * _channels * CapacityMs / 1000;
-        _ring = new float[_ringFloats];
-        _head = _tail = 0;
-
-        try { _decoder = OpusCodecFactory.CreateDecoder(_sampleRate, _channels); }
-        catch (Exception e) { Logger.E("Opus 解码器创建失败", e); return; }
-
-        try
+        lock (_lifeLock)
         {
-            var devices = new MMDeviceEnumerator();
-            _device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            devices.Dispose();
-            _out = new WasapiOut(_device, AudioClientShareMode.Shared, false, Math.Max(5, LatencyMs));
-            _out.Init(new PcmSource(this));
-            _out.Play();
-            _running = true;
-            Logger.I($"音频通路就绪: {_sampleRate}Hz/{_channels}ch 缓冲 {LatencyMs}ms 设备 {_device.FriendlyName}");
-        }
-        catch (Exception e)
-        {
-            Logger.E("音频输出启动失败（画面继续，不影响投屏）", e);
-            _out = null;
-            _running = false;
+            StopCore();
+
+            _sampleRate = sampleRate <= 0 ? 48000 : sampleRate;
+            _channels = channels <= 0 ? 2 : channels;
+            _ringFloats = _sampleRate * _channels * CapacityMs / 1000;
+            _ring = new float[_ringFloats];
+            _head = _tail = 0;
+
+            // 缓冲垫：比 WASAPI 周期大一档，吸收收包抖动；夹在 [40ms, MaxBufferedMs] 之间，
+            // 既不会让低延迟档垫太厚增加音画延迟，也不会小到仍然频繁见底。
+            int cushionMs = Math.Max(40, Math.Min(LatencyMs + 30, Math.Max(1, MaxBufferedMs)));
+            _cushionFloats = cushionMs * _sampleRate / 1000 * _channels;
+            if (_cushionFloats <= 0 || _cushionFloats >= _ringFloats) _cushionFloats = _ringFloats / 2;
+            _primed = false;
+
+            try { _decoder = OpusCodecFactory.CreateDecoder(_sampleRate, _channels); }
+            catch (Exception e) { Logger.E("Opus 解码器创建失败", e); return; }
+
+            try
+            {
+                var devices = new MMDeviceEnumerator();
+                _device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                devices.Dispose();
+                _out = new WasapiOut(_device, AudioClientShareMode.Shared, false, Math.Max(5, LatencyMs));
+                _out.Init(new PcmSource(this));
+                _out.Play();
+                _running = true;
+                Logger.I($"音频通路就绪: {_sampleRate}Hz/{_channels}ch 缓冲 {LatencyMs}ms 垫 {cushionMs}ms 设备 {_device.FriendlyName}");
+            }
+            catch (Exception e)
+            {
+                Logger.E("音频输出启动失败（画面继续，不影响投屏）", e);
+                try { _out?.Dispose(); } catch { }
+                _out = null;
+                try { _device?.Dispose(); } catch { }   // 失败时释放设备，下次 Start 从干净状态重建
+                _device = null;
+                _running = false;
+            }
         }
     }
 
     public void Stop()
+    {
+        lock (_lifeLock) StopCore();
+    }
+
+    private void StopCore()
     {
         _running = false;
         try { _out?.Stop(); } catch { }
@@ -94,7 +117,7 @@ public sealed class AudioPipeline : IDisposable
         _out = null;
         try { _device?.Dispose(); } catch { }
         _device = null;
-        lock (_gate) { _head = _tail = 0; _pendingSilenceFloats = 0; }
+        lock (_gate) { _head = _tail = 0; _pendingSilenceFloats = 0; _primed = false; }
     }
 
     /// <summary>在收包线程上调用。</summary>
@@ -222,6 +245,17 @@ public sealed class AudioPipeline : IDisposable
         int got = 0;
         lock (_gate)
         {
+            // 预热期：还没攒够缓冲垫就先吐静音（不计 underrun、不动 tail），等垫子填满再开始正常消费
+            if (!_primed)
+            {
+                int used = (_head - _tail + _ringFloats) % _ringFloats;
+                if (used < _cushionFloats)
+                {
+                    for (int i = 0; i < count; i++) dest[i] = 0f;
+                    return count;
+                }
+                _primed = true;
+            }
             while (got < count && _tail != _head)
             {
                 dest[got++] = _ring[_tail];

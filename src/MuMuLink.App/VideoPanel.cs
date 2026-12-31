@@ -28,6 +28,9 @@ public sealed class VideoPanel : Panel
     private double _busyShown;
     private bool _busyAuto;
     private Bitmap? _buf;
+    // 视频单独画在这个子窗口上：断开时隐藏它，父面板的 GDI 初始页就能干净露出来，
+    // 不再受 D3D 交换链被 DWM 缓存最后一帧影响；子窗口对鼠标命中透明，事件仍归本面板。
+    private readonly SurfaceControl _surface = new() { Dock = DockStyle.Fill, BackColor = System.Drawing.Color.Black };
     // 未连接引导页上按钮的位置（绘制时填、鼠标命中测试时用）与悬停项
     private readonly List<(Rectangle Rect, int Index)> _hintRects = new();
     private int _hintHover = -1;
@@ -76,6 +79,8 @@ public sealed class VideoPanel : Panel
         TabStop = true;
         // 关掉输入法：画面区只收原始键码（否则开着中文输入法时按 J 会被拦成 ProcessKey，键盘当手柄/键盘传掌机都失效）
         ImeMode = ImeMode.Disable;
+        Controls.Add(_surface);
+        _surface.Visible = false;
         _busyTimer.Tick += (_, _) =>
         {
             if (!Busy) { _busyTimer.Stop(); return; }
@@ -107,6 +112,8 @@ public sealed class VideoPanel : Panel
         else { _busyAuto = true; _busyTarget = AutoTarget(); }
         ShowHint = false;
         ResetHintHover();
+        // 等待期间视频子窗口必须收起来：它是黑色不透明子窗口，留着会把提示文字盖掉一块
+        if (_surface.Visible) _surface.Visible = false;
         Invalidate();
     }
 
@@ -167,6 +174,39 @@ public sealed class VideoPanel : Panel
         HintLines = "";
         _hintButtons = Array.Empty<HintButton>();
         ResetHintHover();
+    }
+
+    /// <summary>D3D 交换链真正绑定的子窗口句柄：视频画在这里，断开时隐藏子窗口即可让父面板 GDI 初始页露出。</summary>
+    public IntPtr RenderHandle => _surface.Handle;
+
+    /// <summary>连接成功、交给 GPU 时调用：显示视频子窗口。</summary>
+    public void ShowSurface()
+    {
+        if (!_surface.Visible) _surface.Visible = true;
+        _surface.BringToFront();
+    }
+
+    /// <summary>断开/显示提示时调用：隐藏视频子窗口，父面板的 GDI 初始页就能画出来。</summary>
+    public void HideSurface()
+    {
+        if (_surface.Visible) _surface.Visible = false;
+        Invalidate();
+    }
+
+    /// <summary>只承载 D3D 交换链的子窗口：不参与焦点，且对鼠标命中透明，事件仍落到父面板（触摸/双击全屏照常）。</summary>
+    private sealed class SurfaceControl : Control
+    {
+        public SurfaceControl()
+        {
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_NCHITTEST = 0x0084;
+            if (m.Msg == WM_NCHITTEST) { m.Result = (IntPtr)(-1); return; }   // HTTRANSPARENT：鼠标交给父窗口
+            base.WndProc(ref m);
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -316,13 +356,10 @@ public sealed class VideoPanel : Panel
     {
         _hintRects.Add((r, index));
         bool hover = _hintHover == index;
-        System.Drawing.Color fill = b.Primary
-            ? (hover ? System.Drawing.Color.FromArgb(68, 144, 244) : Theme.AccentStrong)
-            : (hover ? Theme.ControlHover : Theme.ControlBack);
-        System.Drawing.Color border = b.Primary
-            ? (hover ? System.Drawing.Color.FromArgb(142, 194, 255) : Theme.Accent)
-            : (hover ? Theme.Accent : Theme.ButtonBorder);
-        System.Drawing.Color text = b.Primary ? System.Drawing.Color.White : Theme.Text;
+        // 三个按钮统一用同一套配色（不再区分主/次），观感一致
+        System.Drawing.Color fill = hover ? System.Drawing.Color.FromArgb(68, 144, 244) : Theme.AccentStrong;
+        System.Drawing.Color border = hover ? System.Drawing.Color.FromArgb(142, 194, 255) : Theme.Accent;
+        System.Drawing.Color text = System.Drawing.Color.White;
 
         var oldSmooth = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -372,6 +409,14 @@ public sealed class VideoPanel : Panel
         if (e.Button == MouseButtons.Left && ShowHint && !Busy)
         {
             int hit = HitHint(e.Location);
+            if (hit < 0)
+            {
+                // 命中矩形只在 DrawHint 里生成；被模态弹窗盖住再关闭后那块区域可能没及时重绘，
+                // 矩形失效导致“看得到按钮但点不动”。强制同步重绘一次再判一次。
+                Invalidate();
+                Update();
+                hit = HitHint(e.Location);
+            }
             if (hit >= 0 && hit < _hintButtons.Length)
             {
                 ResetHintHover();
@@ -403,10 +448,19 @@ public sealed class VideoPanel : Panel
 
         bool hasSteps = _busySteps.Length > 0;
         bool hasNote = BusyNote.Length > 0;
-        int blockH = 40 + 10 + 30 + 6 + 26 + 24;   // +24 给进度条
-        if (hasNote) blockH += 24;
-        if (hasSteps) blockH += 12 + _busySteps.Length * 26;
-        blockH += 10 + 20;
+        // 各段高度按字体实测，不写死：高 DPI 下 14pt/11pt 实际行高会超过固定值，写死会让上下两行挤叠
+        const int spinBox = 40, gapSpin = 16, gapTitle = 14, barRegion = 34;
+        int titleH = Math.Max(30, TextRenderer.MeasureText(g, BusyTitle, BusyTitleFont,
+            new Size(Math.Max(40, w - 40), 0), TextFormatFlags.HorizontalCenter).Height);
+        int stepH = Math.Max(26, TextRenderer.MeasureText(g, BusyStep, BusyStepFont).Height);
+        int noteH = hasNote ? Math.Max(24, TextRenderer.MeasureText(g, BusyNote, BusySmallFont).Height) : 0;
+        int listRowH = Math.Max(26, TextRenderer.MeasureText(g, "连接掌机", BusyListFont).Height + 10);
+        // 最后一行「已等待 X 秒」的高度也要实测：写死 20px 在高 DPI 下会把字裁半截，看起来像被黑块挡住
+        int elapsedH = Math.Max(20, TextRenderer.MeasureText(g, "已等待 888 秒", BusySmallFont).Height + 4);
+        int blockH = spinBox + gapSpin + titleH + gapTitle + stepH + barRegion;
+        if (hasNote) blockH += noteH;
+        if (hasSteps) blockH += 18 + _busySteps.Length * listRowH;
+        blockH += 16 + elapsedH;
         int y = Math.Max(8, h / 2 - blockH / 2);
 
         double ms = _busySw.Elapsed.TotalMilliseconds;
@@ -422,18 +476,18 @@ public sealed class VideoPanel : Panel
         using (var arcPen = new Pen(Theme.Accent, 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawArc(arcPen, spinRect, angle, 100f);
         g.SmoothingMode = oldSmooth;
-        y += 40 + 10;
+        y += spinBox + gapSpin;
 
         const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
-        TextRenderer.DrawText(g, BusyTitle, BusyTitleFont, new Rectangle(0, y, w, 30), Theme.Text, center);
-        y += 30 + 6;
+        TextRenderer.DrawText(g, BusyTitle, BusyTitleFont, new Rectangle(0, y, w, titleH), Theme.Text, center);
+        y += titleH + gapTitle;
 
         // 当前步骤：文字后面的点按节奏变化，让人知道没有卡死
         int dots = 1 + (int)(ms / 340.0 % 3);
         string stepBase = BusyStep.TrimEnd('…', '.', ' ');
         TextRenderer.DrawText(g, stepBase + new string('.', dots), BusyStepFont,
-                              new Rectangle(20, y, Math.Max(40, w - 40), 26), Theme.Accent, center);
-        y += 26;
+                              new Rectangle(20, y, Math.Max(40, w - 40), stepH), Theme.Accent, center);
+        y += stepH;
 
         // 进度条：确定进度就按百分比平滑推进 + 流光；不确定（没步骤信息）就来回滑
         const int barH = 8;
@@ -442,7 +496,7 @@ public sealed class VideoPanel : Panel
         int barW = Math.Min(320, Math.Max(120, w - 160 - pctW));
         int totalW = barW + pctW;
         int bx = Math.Max(16, cx - totalW / 2);
-        int by = y + 14;
+        int by = y + 18;
         var trackRect = new RectangleF(bx, by, barW, barH);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var trackPath = RoundRect(trackRect, barH / 2f))
@@ -497,30 +551,31 @@ public sealed class VideoPanel : Panel
         if (determinate)
         {
             int pct = (int)Math.Round(Math.Clamp(_busyShown, 0.0, 1.0) * 100);
+            int pctH = Math.Max(18, TextRenderer.MeasureText(g, pct + "%", BusySmallFont).Height);
             TextRenderer.DrawText(g, pct + "%", BusySmallFont,
-                                  new Rectangle(bx + barW + 8, by - 5, pctW, 18), Theme.TextDim,
-                                  TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                                  new Rectangle(bx + barW + 8, by + barH / 2 - pctH / 2, pctW, pctH), Theme.TextDim,
+                                  TextFormatFlags.Left);
         }
         g.SmoothingMode = oldSmooth;
-        y += 24;
+        y += barRegion;
 
         if (hasNote)
         {
             TextRenderer.DrawText(g, BusyNote, BusySmallFont,
-                                  new Rectangle(24, y, Math.Max(40, w - 48), 24), Theme.TextDim,
+                                  new Rectangle(24, y, Math.Max(40, w - 48), noteH), Theme.TextDim,
                                   center | TextFormatFlags.EndEllipsis);
-            y += 24;
+            y += noteH;
         }
 
         if (hasSteps)
         {
-            y += 12;
+            y += 18;
             int listW = 0;
             foreach (var s in _busySteps) listW = Math.Max(listW, 24 + TextRenderer.MeasureText(s, BusyListFont).Width);
             int x = Math.Max(8, cx - listW / 2);
             for (int i = 0; i < _busySteps.Length; i++)
             {
-                int rowCy = y + 10;
+                int rowCy = y + listRowH / 2;
                 bool done = _busyStepIndex >= 0 && i < _busyStepIndex;
                 bool active = i == _busyStepIndex;
                 System.Drawing.Color color;
@@ -554,16 +609,16 @@ public sealed class VideoPanel : Panel
                     g.SmoothingMode = oldSmooth;
                 }
                 TextRenderer.DrawText(g, _busySteps[i], BusyListFont,
-                                      new Rectangle(x + 24, y, Math.Max(40, w - x - 24 - 8), 20),
+                                      new Rectangle(x + 24, y, Math.Max(40, w - x - 24 - 8), listRowH),
                                       color, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-                y += 26;
+                y += listRowH;
             }
         }
 
-        y += 10;
+        y += 16;
         int sec = (int)_busySw.Elapsed.TotalSeconds;
         TextRenderer.DrawText(g, Lang.F("已等待 {0} 秒", "Elapsed {0}s", sec), BusySmallFont,
-                              new Rectangle(0, y, w, 20), Theme.TextDim, center);
+                              new Rectangle(0, y, w, elapsedH), Theme.TextDim, center);
     }
 
     /// <summary>让面板始终能收到键盘事件（含子控件聚焦时）。</summary>

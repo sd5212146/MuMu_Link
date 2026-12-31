@@ -354,6 +354,8 @@ public sealed class D3D11Renderer : IDisposable
     private volatile string? _lsfgError;
     private long _outputPresents;
     private long _lastLsfgFrameTs;
+    /// <summary>源帧间隔超过此值（毫秒，≈ 低于 12fps）判定为“太慢/静止”，跳过插帧只出真帧，避免桌面 0~10 帧时补帧花屏。</summary>
+    private const double LsfgMaxGapMs = 80.0;
 
     // ---- 超分辨率（FSR 1.0：EASU 放大 + RCAS 锐化）----
     // 源帧先画到 _srcRgba（源分辨率 RGBA），EASU 放到 _upTex（视口整数尺寸），RCAS 再写回交换链视口。
@@ -1016,8 +1018,14 @@ public sealed class D3D11Renderer : IDisposable
             : 0;
         _lastLsfgFrameTs = now;
 
+        // 源帧间隔过大（低于约 12fps，如安卓桌面常见 0~10 帧）时，两张真帧在时间上跨了 100~1000ms，
+        // 块匹配光流会算出错误位移 → 中间帧鬼影/花屏。此时不插帧，只上真帧（观感就是一顿一顿的正常画面）。
+        // 仍照常 gen.Run() 让历史保持最新，等帧率回到正常区间再无缝接上补帧。
+        bool tooSlow = gapMs > LsfgMaxGapMs;
+        if (tooSlow) _lsfgDebt = 0;   // 丢弃积压的补帧债务，帧率回升时不会突然多补几张
+
         // 3) 呈现：历史没攒够时只上真帧；攒够后「中间帧 × n → 真帧」，按 源帧间隔/(n+1) 均匀铺开
-        if (gen.HistoryReady)
+        if (gen.HistoryReady && !tooSlow)
         {
             int n = gen.GeneratedFrames;
             int target = _lsfgTargetFps;
@@ -1121,6 +1129,19 @@ public sealed class D3D11Renderer : IDisposable
 
     public void Dispose()
     {
+        // 先把最后一帧刷成黑再交回窗口：否则交换链释放后 DWM 可能继续显示最后一帧视频，
+        // 盖住断开后 GDI 画的初始引导页。
+        try
+        {
+            if (_rtv != null && _swapChain != null && _context != null)
+            {
+                _context.OMSetRenderTargets(_rtv, null);
+                _context.ClearRenderTargetView(_rtv, new Color4(0f, 0f, 0f, 1f));
+                _swapChain.Present(0, PresentFlags.None);
+                _context.Flush();
+            }
+        }
+        catch { }
         _texY?.Dispose();
         _texUV?.Dispose();
         _srvY?.Dispose();

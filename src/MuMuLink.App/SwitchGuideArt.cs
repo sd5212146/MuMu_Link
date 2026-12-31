@@ -15,6 +15,13 @@ internal enum GuideArtKind
     PcFirewall,
     PcManualIp,
     Connected,
+    // 安卓掌机（有线 / 无线）图文指导用
+    UsbCable,
+    DevOptions,
+    AllowUsbDebug,
+    WirelessDebug,
+    PcConnectGeneric,
+    AndroidConnected,
 }
 
 /// <summary>
@@ -82,6 +89,12 @@ internal sealed class GuideArt : Control
             case GuideArtKind.PcFirewall: DrawPcFirewall(g, Width, Height); break;
             case GuideArtKind.PcManualIp: DrawPcManualIp(g, Width, Height); break;
             case GuideArtKind.Connected: DrawConnected(g, Width, Height); break;
+            case GuideArtKind.UsbCable: DrawUsbCable(g, Width, Height); break;
+            case GuideArtKind.DevOptions: DrawDevOptions(g, Width, Height); break;
+            case GuideArtKind.AllowUsbDebug: DrawAllowUsbDebug(g, Width, Height); break;
+            case GuideArtKind.WirelessDebug: DrawWirelessDebug(g, Width, Height); break;
+            case GuideArtKind.PcConnectGeneric: DrawPcConnectGeneric(g, Width, Height); break;
+            case GuideArtKind.AndroidConnected: DrawAndroidConnected(g, Width, Height); break;
         }
         g.Restore(state);
     }
@@ -520,6 +533,197 @@ internal sealed class GuideArt : Control
             new Rectangle(win.X + 10, win.Bottom - 20, win.Width - 20, 18), Theme.TextDim, FlagsLeft);
     }
 
+    /// <summary>安卓①：用数据线把掌机连到电脑。</summary>
+    private static void DrawUsbCable(Graphics g, int w, int h)
+    {
+        var phone = new Rectangle(28, 46, 92, 150);
+        TxtMid(g, Lang.T("掌机", "Device"), F7B, new Rectangle(phone.X - 10, 22, phone.Width + 20, 20), Theme.Text);
+        DrawPhone(g, phone, true);
+
+        var pc = new Rectangle(w - 176, 74, 150, 96);
+        TxtMid(g, Lang.T("这台电脑", "This PC"), F7B, new Rectangle(pc.X, 44, pc.Width, 20), Theme.Text);
+        DrawMonitor(g, pc);
+
+        // 数据线：从手机右侧到电脑左侧的一段带插头的线
+        int cy = 150;
+        using (var pen = new Pen(Theme.Accent, 3f))
+            g.DrawCurve(pen, new[]
+            {
+                new Point(phone.Right - 2, cy),
+                new Point((phone.Right + pc.X) / 2, cy + 26),
+                new Point(pc.X + 6, cy),
+            });
+        FillRound(g, new Rectangle(phone.Right - 8, cy - 5, 12, 10), 2, Theme.AccentStrong);
+        FillRound(g, new Rectangle(pc.X - 2, cy - 5, 12, 10), 2, Theme.AccentStrong);
+        string warn = Lang.T("用数据线（不是只能充电的线）；台式机插机箱后面", "Use a data cable (not charge-only); on a desktop use a rear port");
+        FillRound(g, new Rectangle(18, h - 40, w - 36, 26), 12, Color.FromArgb(52, 45, 34), Color.FromArgb(110, 88, 52));
+        TxtMid(g, warn, F7B, new Rectangle(18, h - 40, w - 36, 26), Theme.Warn);
+    }
+
+    /// <summary>安卓②：设置里打开开发者选项 + USB 调试。</summary>
+    private static void DrawDevOptions(Graphics g, int w, int h)
+    {
+        var scr = new Rectangle(22, 20, w - 44, h - 40);
+        FillRound(g, scr, 12, Color.FromArgb(36, 40, 47), Theme.Line);
+        Txt(g, Lang.T("设置", "Settings"), F8B, new Rectangle(scr.X + 14, scr.Y + 10, scr.Width - 28, 22), Theme.Text, FlagsLeft);
+        Line(g, Theme.Line, 1f, new Point(scr.X + 12, scr.Y + 38), new Point(scr.Right - 12, scr.Y + 38));
+
+        int rx = scr.X + 14, rw = scr.Width - 28, rh = 34, gap = 8;
+        int y = scr.Y + 48;
+
+        // 关于本机 → 连点版本号 7 下
+        var r1 = new Rectangle(rx, y, rw, rh);
+        FillRound(g, r1, 6, Theme.FieldBack, Theme.Line);
+        Badge(g, r1.X + 8, r1.Y + 6, 22, "1");
+        Txt(g, Lang.T("关于本机 → 连点「版本号」7 下", "About → tap \"Build number\" 7 times"), F7B,
+            new Rectangle(r1.X + 36, r1.Y, r1.Width - 44, rh), Theme.Text, FlagsLeft);
+        y += rh + gap;
+
+        // 开发者选项
+        var r2 = new Rectangle(rx, y, rw, rh);
+        FillRound(g, r2, 6, Theme.FieldBack, Theme.Line);
+        Txt(g, Lang.T("开发者选项", "Developer options"), F8, new Rectangle(r2.X + 14, r2.Y, r2.Width - 28, rh), Theme.Text, FlagsLeft);
+        TxtMid(g, Lang.T("返回", "Back"), F7, new Rectangle(r2.X + 6, scr.Y + 8, 40, 22), Theme.TextDim);
+        y += rh + gap;
+
+        // USB 调试（打开，高亮）
+        var r3 = new Rectangle(rx, y, rw, rh);
+        FillRound(g, r3, 6, Color.FromArgb(40, Theme.AccentStrong), Theme.Accent);
+        Badge(g, r3.X + 8, r3.Y + 6, 22, "2");
+        Txt(g, Lang.T("USB 调试", "USB debugging"), F8B, new Rectangle(r3.X + 36, r3.Y, r3.Width - 36 - 54, rh), Color.White, FlagsLeft);
+        var tg = new Rectangle(r3.Right - 12 - 40, r3.Y + (rh - 20) / 2, 40, 20);
+        FillRound(g, tg, 10, Theme.Value);
+        using (var knob = new SolidBrush(Color.White)) g.FillEllipse(knob, tg.Right - 20, tg.Y + 2, 16, 16);
+        y += rh + gap;
+        Txt(g, Lang.T("（无线连接也要先把 USB 调试打开）", "(wireless also needs USB debugging on first)"), F7,
+            new Rectangle(rx, y, rw, 20), Theme.TextDim, FlagsLeft);
+    }
+
+    /// <summary>安卓③：掌机弹「允许 USB 调试吗？」→ 勾一律允许 → 允许。</summary>
+    private static void DrawAllowUsbDebug(Graphics g, int w, int h)
+    {
+        var dlg = new Rectangle(30, 26, w - 60, h - 52);
+        FillRound(g, dlg, 12, Color.FromArgb(38, 42, 50), Theme.ButtonBorder);
+        Txt(g, Lang.T("允许 USB 调试吗？", "Allow USB debugging?"), F9B,
+            new Rectangle(dlg.X + 18, dlg.Y + 14, dlg.Width - 36, 24), Theme.Text, FlagsLeft);
+        Txt(g, Lang.T("这台电脑将可以完全控制你的设备。", "This computer will have full control over your device."), F7,
+            new Rectangle(dlg.X + 18, dlg.Y + 44, dlg.Width - 36, 18), Theme.TextDim, FlagsLeft);
+        Txt(g, "SHA-256: 3C:1A:...:9F", F7, new Rectangle(dlg.X + 18, dlg.Y + 64, dlg.Width - 36, 18), Theme.Accent, FlagsLeft);
+
+        // 一律允许勾选
+        var cb = new Rectangle(dlg.X + 18, dlg.Y + 92, 16, 16);
+        CheckMark(g, cb.X, cb.Y, 16);
+        Txt(g, Lang.T("一律允许使用这台计算机", "Always allow from this computer"), F8,
+            new Rectangle(cb.Right + 8, cb.Y - 2, dlg.Width - 60, 20), Theme.Text, FlagsLeft);
+
+        int by = dlg.Bottom - 16 - 32;
+        var cancel = new Rectangle(dlg.Right - 18 - 84 - 8 - 72, by, 72, 32);
+        FillRound(g, cancel, 6, Theme.ControlBack, Theme.ButtonBorder);
+        TxtMid(g, Lang.T("取消", "Cancel"), F8B, cancel, Theme.Text);
+        var allow = new Rectangle(dlg.Right - 18 - 84, by, 84, 32);
+        FillRound(g, allow, 6, Theme.AccentStrong, Theme.Accent);
+        TxtMid(g, Lang.T("允许", "Allow"), F8B, allow, Color.White);
+        DrawCursor(g, allow.Right - 30, allow.Bottom - 14, 1.15f);
+    }
+
+    /// <summary>安卓④：无线调试 / tcpip——掌机屏上的 IP:端口，端口每次会变。</summary>
+    private static void DrawWirelessDebug(Graphics g, int w, int h)
+    {
+        var phone = new Rectangle(30, 24, 150, h - 48);
+        DrawPhone(g, phone, true);
+        var scr = Rectangle.Inflate(phone, -12, -18);
+        Txt(g, Lang.T("无线调试", "Wireless debugging"), F7B,
+            new Rectangle(scr.X + 4, scr.Y + 6, scr.Width - 8, 16), Color.White, FlagsLeft);
+        var addr = new Rectangle(scr.X + 4, scr.Y + 30, scr.Width - 8, 34);
+        FillRound(g, addr, 5, Color.FromArgb(20, Theme.Accent), Theme.Accent);
+        Txt(g, "IP 地址与端口", F7, new Rectangle(addr.X + 6, addr.Y + 3, addr.Width - 12, 14), Theme.TextDim, FlagsLeft);
+        Txt(g, "192.168.1.23:37815", F8B, new Rectangle(addr.X + 6, addr.Y + 16, addr.Width - 12, 16), Color.White, FlagsLeft);
+
+        int rx = phone.Right + 24, rw = w - rx - 20;
+        TxtMid(g, Lang.T("同一个路由器（5G 更稳）", "Same router (5 GHz is steadier)"), F8B,
+            new Rectangle(rx, 30, rw, 20), Theme.Text);
+        (string t, Color c)[] rows =
+        {
+            (Lang.T("最快：插线让程序自动开通", "Fastest: plug in and let the app enable it"), Theme.Value),
+            (Lang.T("或开发者选项 → 无线调试 打开", "Or enable Wireless debugging in Developer options"), Theme.Text),
+            (Lang.T("端口每次重连都会变", "The port changes on every reconnect"), Theme.Warn),
+        };
+        int iy = 66;
+        foreach (var (t, c) in rows)
+        {
+            using (var b = new SolidBrush(c)) g.FillEllipse(b, rx, iy + 4, 10, 10);
+            Txt(g, t, F8, new Rectangle(rx + 18, iy, rw - 18, 46), Theme.Text, FlagsWrapLeftTop);
+            iy += 54;
+        }
+    }
+
+    /// <summary>安卓⑤：在弹窗列表里选设备（或填地址），点「连接」。</summary>
+    private static void DrawPcConnectGeneric(Graphics g, int w, int h)
+    {
+        var win = new Rectangle(20, 20, w - 40, h - 40);
+        FillRound(g, win, 10, Theme.WindowBack, Theme.ButtonBorder);
+        Txt(g, Lang.T("连接掌机", "Connect device"), F9B, new Rectangle(win.X + 16, win.Y + 10, win.Width - 32, 24), Theme.Text, FlagsLeft);
+        Txt(g, Lang.T("在列表里点一下它，再点右下角「连接」", "Select it in the list, then click Connect at bottom right"), F7,
+            new Rectangle(win.X + 16, win.Y + 36, win.Width - 32, 18), Theme.TextDim, FlagsLeft);
+
+        var list = new Rectangle(win.X + 16, win.Y + 60, win.Width - 32, 58);
+        FillRound(g, list, 6, Theme.FieldBack, Theme.Line);
+        var row = new Rectangle(list.X + 4, list.Y + 4, list.Width - 8, list.Height - 8);
+        FillRound(g, row, 5, Color.FromArgb(40, Theme.Accent), Color.FromArgb(160, Theme.Accent));
+        using (var db = new SolidBrush(Theme.Value)) g.FillEllipse(db, row.X + 12, row.Y + row.Height / 2 - 4, 8, 8);
+        Txt(g, "AYANEO Pocket (device)", F8B, new Rectangle(row.X + 28, row.Y, row.Width - 34, row.Height), Color.White, FlagsLeft);
+
+        Txt(g, Lang.T("地址（可手填）", "Address (optional)"), F7, new Rectangle(win.X + 16, win.Y + 128, 120, 18), Theme.TextDim, FlagsLeft);
+        var field = new Rectangle(win.X + 16, win.Y + 148, 160, 30);
+        FillRound(g, field, 5, Theme.FieldBack, Theme.Line);
+        Txt(g, "192.168.1.23:5555", F7, new Rectangle(field.X + 8, field.Y, field.Width - 16, field.Height), Theme.TextDim, FlagsLeft);
+
+        int by = win.Bottom - 14 - 30;
+        var rb = new Rectangle(win.Right - 16 - 92 - 10 - 96, by, 96, 30);
+        FillRound(g, rb, 6, Theme.ControlBack, Theme.ButtonBorder);
+        TxtMid(g, Lang.T("重新搜索", "Refresh"), F7, rb, Theme.Text);
+        var btn = new Rectangle(win.Right - 16 - 92, by, 92, 30);
+        FillRound(g, btn, 6, Theme.AccentStrong, Theme.Accent);
+        TxtMid(g, Lang.T("连接", "Connect"), F8B, btn, Color.White);
+        DrawCursor(g, btn.Right - 34, btn.Bottom - 14, 1.15f);
+    }
+
+    /// <summary>安卓⑥：连上了 —— 画面 + 底部状态栏。</summary>
+    private static void DrawAndroidConnected(Graphics g, int w, int h)
+    {
+        var win = new Rectangle(18, 18, w - 36, h - 36);
+        FillRound(g, win, 10, Theme.WindowBack, Theme.ButtonBorder);
+        Txt(g, "MuMu Link", F7B, new Rectangle(win.X + 12, win.Y + 4, 140, 18), Theme.Accent, FlagsLeft);
+        int brandW = TextRenderer.MeasureText("MuMu Link", F7B).Width;
+        Txt(g, Lang.T("连接   画面   声音   关于", "Connect   Picture   Sound   About"), F7,
+            new Rectangle(win.X + 20 + brandW, win.Y + 4, win.Width - brandW - 34, 18), Theme.TextDim, FlagsLeft);
+        Line(g, Theme.Line, 1f, new Point(win.X, win.Y + 26), new Point(win.Right, win.Y + 26));
+
+        var pic = new Rectangle(win.X + 1, win.Y + 27, win.Width - 2, win.Height - 27 - 20);
+        using (var lg = new LinearGradientBrush(pic, Color.FromArgb(40, 90, 126), Color.FromArgb(18, 34, 52), LinearGradientMode.Vertical))
+            g.FillRectangle(lg, pic);
+        using (var gr = new SolidBrush(Color.FromArgb(58, 126, 92)))
+            g.FillRectangle(gr, pic.X, pic.Y + pic.Height - 26, pic.Width, 26);
+        using (var yl = new SolidBrush(Color.FromArgb(220, 178, 72)))
+        {
+            g.FillRectangle(yl, pic.X + 34, pic.Y + pic.Height - 46, 18, 18);
+            g.FillRectangle(yl, pic.X + 52, pic.Y + pic.Height - 46, 18, 18);
+        }
+        using (var rd = new SolidBrush(Color.FromArgb(226, 92, 86)))
+            g.FillEllipse(rd, pic.X + pic.Width - 80, pic.Y + 36, 26, 26);
+
+        int cw = Math.Min(pic.Width - 40, 300), ch = 64;
+        var card = new Rectangle(pic.X + (pic.Width - cw) / 2, pic.Y + (pic.Height - ch) / 2, cw, ch);
+        FillRound(g, card, 10, Color.FromArgb(238, 26, 30, 38), Color.FromArgb(120, 96, 106, 122));
+        TxtMid(g, Lang.T("已连接，画面和声音都来了", "Connected — video and audio are live"), F9B,
+            new Rectangle(card.X + 8, card.Y + 10, card.Width - 16, 24), Color.White);
+        TxtMid(g, Lang.T("可以拔线了；鼠标键盘直接操作掌机", "You can unplug the cable; mouse and keyboard control the device"), F7,
+            new Rectangle(card.X + 6, card.Y + 38, card.Width - 12, 16), Theme.Value);
+
+        Txt(g, "FPS 60 · " + Lang.T("已连接掌机", "Connected to device"), F7,
+            new Rectangle(win.X + 10, win.Bottom - 20, win.Width - 20, 18), Theme.TextDim, FlagsLeft);
+    }
+
     // ---------------- 小部件 ----------------
 
     /// <summary>
@@ -643,6 +847,38 @@ internal sealed class GuideArt : Control
         Dots(lx, b.Y + h * 3 / 4);
         Dots(rx, b.Y + h / 4);
         Stick(rx, b.Y + h * 3 / 4);
+    }
+
+    /// <summary>安卓掌机/手机小图：圆角机身 + 亮屏（简化画面）+ 顶部听筒。尺寸由 b 推算。</summary>
+    private static void DrawPhone(Graphics g, Rectangle b, bool lit)
+    {
+        using (var shadow = new SolidBrush(Color.FromArgb(70, 0, 0, 0)))
+        using (var sp = RRect(new Rectangle(b.X, b.Y + 2, b.Width, b.Height), 14))
+            g.FillPath(shadow, sp);
+
+        FillRound(g, b, 14, Color.FromArgb(30, 33, 38), Color.FromArgb(80, 86, 98), 1.2f);
+        int notch = Math.Max(14, b.Width / 4);
+        FillRound(g, new Rectangle(b.X + b.Width / 2 - notch / 2, b.Y + 6, notch, 4), 2, Color.FromArgb(60, 64, 74));
+        var scr = new Rectangle(b.X + 6, b.Y + 14, b.Width - 12, b.Height - 24);
+        if (scr.Width > 8 && scr.Height > 8)
+        {
+            using var p = RRect(scr, 4);
+            if (lit)
+            {
+                var saved = g.Save(); g.SetClip(p, CombineMode.Intersect);
+                using (var sky = new LinearGradientBrush(scr, Color.FromArgb(60, 120, 190), Color.FromArgb(24, 44, 74), LinearGradientMode.Vertical))
+                    g.FillRectangle(sky, scr);
+                using (var tile = new SolidBrush(Color.FromArgb(60, 255, 255, 255)))
+                {
+                    g.FillRectangle(tile, scr.X + 8, scr.Y + 10, scr.Width - 16, 14);
+                    g.FillRectangle(tile, scr.X + 8, scr.Y + 30, (scr.Width - 20) / 2, 22);
+                    g.FillRectangle(tile, scr.X + 12 + (scr.Width - 20) / 2, scr.Y + 30, (scr.Width - 20) / 2, 22);
+                }
+                g.Restore(saved);
+            }
+            else { using var off = new SolidBrush(Color.FromArgb(22, 26, 32)); g.FillRectangle(off, scr); }
+            using var rim = new Pen(Color.FromArgb(40, 255, 255, 255), 1f); g.DrawPath(rim, p);
+        }
     }
 
     private static void DrawMonitor(Graphics g, Rectangle rc)

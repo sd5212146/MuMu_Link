@@ -13,7 +13,8 @@ public sealed class MainForm : Form
 {
     private readonly AdbManager _adb;
     private readonly LinkSession _session;
-    private readonly AppConfig _cfg;
+    private AppConfig _cfg;
+    private bool _resetting;   // 恢复初始设置中：关闭时跳过 SaveSettings，避免把旧配置写回去
     private readonly CliOptions _cli;
 
     private MenuStrip _menu = null!;
@@ -350,7 +351,7 @@ public sealed class MainForm : Form
             "Plug the device in with a USB cable. The first time, tap \"Allow USB debugging\" on the device.");
         root.DropDownItems.Add(_miConnect);
 
-        _miWireless = Item(Lang.T("无线连接", "Connect over Wi-Fi"), async (_, _) => await WirelessOneShotAsync());
+        _miWireless = Item(Lang.T("无线连接", "Connect over Wi-Fi"), async (_, _) => await WirelessMenuClickAsync());
         _miWireless.ToolTipText = Lang.T(
             "不用线也能玩。第一次要插着线开通一下，以后只要掌机没重启就不用插了",
             "Stream without a cable. Plug in once to enable it; no cable needed afterwards until the device restarts.");
@@ -380,8 +381,7 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// 有线连接：先查一次有没有插着的设备；没查到就直接把四步摆出来，
-    /// 并给“我再查一次”按钮，不让用户自己猜“我做到哪一步了”。
+    /// 有线连接：上半部分图文教程，下半部分列出插着的掌机，选中后连接（仿「连接 Switch」）。
     /// </summary>
     private async Task ConnectWiredAsync()
     {
@@ -395,33 +395,58 @@ public sealed class MainForm : Form
             return;
         }
 
-        AdbDevice? usb = await QueryUsbAsync();
-        if (usb != null) { await ConnectVia(usb); return; }
+        var pick = AndroidConnectDialog.Show(this, AndroidGuideMode.Wired, () => _adb.ListDevices(), null, null, 0);
+        _video.Invalidate();   // 弹窗盖过画面区，关掉后主动重绘，恢复引导页按钮的命中矩形
+        if (pick == null) { Status(Lang.T("未连接", "Not connected")); return; }
+        if (pick.Action == AndroidConnectAction.WiredDevice && pick.Device != null) await ConnectVia(pick.Device);
+    }
 
-        while (true)
+    /// <summary>
+    /// 无线连接菜单入口：先弹图文指导（上半图文、下半设备列表+按钮）。
+    /// “用数据线开通并连接”交给现成的一键流程 WirelessOneShotAsync；选列表/填地址则直接连这个地址。
+    /// </summary>
+    private async Task WirelessMenuClickAsync()
+    {
+        if (_connected && _switchMode)
         {
-            var answer = Notice.Show(this,
-                Lang.T(
-                "没检测到插着数据线的掌机。请照着下面查一遍：\n\n" +
-                "① 用数据线把掌机插到电脑（台式机建议插机箱后面，别走 USB 分线器）；\n" +
-                "② 掌机：设置 → 关于本机 → 连点「版本号」7 下 → 回设置打开「开发者选项 → USB 调试」；\n" +
-                "③ 插上线后掌机会弹「允许 USB 调试吗？」—— 先勾上「一律允许」，再点允许；\n" +
-                "④ 掌机下拉通知栏里，把 USB 用途从「仅充电」改成「传输文件」。\n\n" +
-                "弄好了点「我再查一次」；不想弄了点「取消」。",
-                "No device found on USB. Please check these steps:\n\n" +
-                "1) Connect the device to this PC with a USB cable (on a desktop use a rear port, avoid hubs);\n" +
-                "2) On the device: Settings → About device → tap \"Build number\" 7 times → Developer options → USB debugging;\n" +
-                "3) When \"Allow USB debugging?\" appears, tick \"Always allow\" and tap Allow;\n" +
-                "4) Pull down the notification shade and change USB mode from \"Charging only\" to \"File transfer\".\n\n" +
-                "Click \"Check again\" when done, or \"Cancel\" to skip."),
-                Lang.T("用数据线连接", "Connect via USB"), MessageBoxButtons.RetryCancel, MessageBoxIcon.Information);
-            if (answer != DialogResult.Retry) { Status(Lang.T("未连接", "Not connected")); return; }
-
-            usb = await QueryUsbAsync();
-            if (usb != null) { await ConnectVia(usb); return; }
-            StatusBad(Lang.T("还是没检测到设备（可点「连接 → 快捷检查」看具体卡在哪）",
-                "Still no device found (use Connect → Quick check to see what is wrong)"));
+            StatusBad(Lang.T("当前连着 Switch（SysDVR）：无线连接是安卓掌机的功能；要连掌机请先点「连接 → 断开连接」",
+                             "Connected to a Switch (SysDVR): Connect over Wi-Fi is for Android devices; choose Connect → Disconnect first"));
+            return;
         }
+        int port = _cfg.WifiPort > 0 ? _cfg.WifiPort : WirelessPort;
+        var pick = AndroidConnectDialog.Show(this, AndroidGuideMode.Wireless, () => _adb.ListDevices(), () => _adb.MdnsServices(), _cfg.WifiIp, port);
+        _video.Invalidate();   // 弹窗盖过画面区，关掉后主动重绘，恢复引导页按钮的命中矩形
+        if (pick == null) return;
+        if (pick.Action == AndroidConnectAction.WirelessEnableViaUsb)
+        {
+            await WirelessOneShotAsync();
+            return;
+        }
+        if (pick.Action == AndroidConnectAction.WirelessAddress && !string.IsNullOrEmpty(pick.Host))
+        {
+            if (_connected) Disconnect();
+            await ConnectWirelessAddressAsync(pick.Host!, pick.Port);
+        }
+    }
+
+    /// <summary>直接连一个无线地址（弹窗选/填的）；失败给提示。复用 TryWirelessAsync 的成功判定与会话建立。</summary>
+    private async Task ConnectWirelessAddressAsync(string host, int port)
+    {
+        string[] steps =
+        {
+            Lang.T("连接掌机", "Connecting to device"),
+            Lang.T("打开画面", "Opening the video stream"),
+        };
+        BeginBusy(Lang.T("正在用无线连接…", "Connecting over Wi-Fi…"),
+            Lang.F("正在连接 {0}:{1}…", "Connecting to {0}:{1}…", host, port), "", steps, 0);
+        bool ok = await TryWirelessAsync(host, port, connectStep: 0, openStep: 1);
+        if (ok) { EndBusy(); return; }
+        EndBusy();
+        ShowIdleHint();
+        Notice.Show(this,
+            Lang.F("连不上 {0}:{1}。\n\n最常见：掌机和电脑不在同一个 Wi-Fi；或掌机没开无线监听（可点「用数据线开通并连接」让程序自动开通）。",
+                   "Cannot connect to {0}:{1}.\n\nMost common: the device and PC are not on the same Wi-Fi, or wireless isn't enabled (use \"Enable over USB and connect\").", host, port),
+            Lang.T("无线连接", "Wi-Fi connection"), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private async Task<AdbDevice?> QueryUsbAsync()
@@ -490,7 +515,8 @@ public sealed class MainForm : Form
             ApplyLsfgToSession();
             _session.SetUpscale(_cfg.Current.FsrEnabled);
             _session.SetFsrSharpness(_cfg.Current.FsrSharpness);
-            await Task.Run(() => _session.StartSwitchAsync(host, opts, _video.Handle, progress, default, serial, version)
+            IntPtr hwnd = _video.RenderHandle;   // 在 UI 线程取好视频子窗口句柄再交给后台线程
+            await Task.Run(() => _session.StartSwitchAsync(host, opts, hwnd, progress, default, serial, version)
                                   .WaitAsync(TimeSpan.FromSeconds(30)));
             ClearScreenHint();
             _connected = true;
@@ -677,7 +703,41 @@ public sealed class MainForm : Form
         lang.DropDownItems.Add(miEn);
         root.DropDownItems.Add(lang);
 
+        root.DropDownItems.Add(new ToolStripSeparator());
+
+        // 恢复初始设置：写回一份出厂默认配置并重启（保留当前语言，免得换语言带来陌生菜单）
+        var reset = Item(Lang.T("恢复初始设置…", "Reset to defaults…"), (_, _) => ResetAllSettings());
+        reset.ToolTipText = Lang.T("把所有设置恢复出厂默认值并重启（保留当前语言）",
+            "Restore every setting to factory defaults and restart (keeps the current language)");
+        root.DropDownItems.Add(reset);
+
         root.DropDownItems.Add(Item(Lang.T("关于", "About"), (_, _) => ShowAbout()));
+    }
+
+    /// <summary>恢复初始设置：确认后用一份出厂默认配置覆写 config.json，然后重启程序。</summary>
+    private void ResetAllSettings()
+    {
+        var r = Notice.Show(this,
+            Lang.T(
+                "会把所有设置恢复到出厂初始值（画质、声音、按键映射、补帧、无线记录等），并重启程序。\n当前语言会保留。已连接的设备会断开，需要重新连接。\n\n确定继续吗？",
+                "This restores every setting to factory defaults (picture, audio, key mapping, frame generation, saved wireless, etc.) and restarts the app.\nThe current language is kept. Any connected device will disconnect.\n\nContinue?"),
+            Lang.T("恢复初始设置", "Reset to defaults"),
+            MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (r != DialogResult.Yes) return;
+
+        _resetting = true;
+        try { Disconnect(); } catch { }
+        var fresh = AppConfig.CreateDefault();
+        fresh.Language = _cfg.Language;   // 语言不重置，避免重启后菜单变成用户不认识的语言
+        _cfg = fresh;
+        _cfg.Save();
+        try
+        {
+            if (Environment.ProcessPath is { } exe)
+                Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+        }
+        catch (Exception e) { Logger.W("重启失败: " + e.Message); }
+        Close();
     }
 
     /// <summary>切换界面语言：写入配置后重启程序（已连接的画面会断开，需重新连接）。</summary>
@@ -1567,6 +1627,7 @@ public sealed class MainForm : Form
     {
         if (_video == null) return;
         _video.ClearBusy();
+        _video.HideSurface();   // 显示提示前先隐藏视频子窗口，父面板 GDI 提示才能露出来
         _video.ShowHint = true;
         _video.HintTitle = title;
         _video.HintLines = lines;
@@ -1578,7 +1639,7 @@ public sealed class MainForm : Form
     private VideoPanel.HintButton[] ConnectHintButtons(bool switchFirst = false)
     {
         var usb = new VideoPanel.HintButton(Lang.T("有线连接", "Connect via USB"), () => _ = ConnectWiredAsync());
-        var wifi = new VideoPanel.HintButton(Lang.T("无线连接", "Connect over Wi-Fi"), () => _ = WirelessOneShotAsync());
+        var wifi = new VideoPanel.HintButton(Lang.T("无线连接", "Connect over Wi-Fi"), () => _ = WirelessMenuClickAsync());
         var sw = new VideoPanel.HintButton(Lang.T("连接 Switch", "Connect Switch"), () => _ = ConnectSwitchInteractiveAsync());
         if (switchFirst) return new[] { sw with { Primary = true }, usb, wifi };
         return new[] { usb with { Primary = true }, wifi, sw };
@@ -1588,6 +1649,7 @@ public sealed class MainForm : Form
     {
         if (_video == null) return;
         // 不重绘、不擦黑：屏幕上的最后一帧提示留着，等 D3D 第一帧直接盖上去
+        _video.ShowSurface();
         _video.ClearBusyForVideo();
     }
 
@@ -2201,7 +2263,8 @@ public sealed class MainForm : Form
             ApplyLsfgToSession();
             _session.SetUpscale(_cfg.Current.FsrEnabled);
             _session.SetFsrSharpness(_cfg.Current.FsrSharpness);
-            await Task.Run(() => _session.StartAsync(dev.Serial, opts, _video.Handle, progress)
+            IntPtr hwnd = _video.RenderHandle;   // 在 UI 线程取好视频子窗口句柄再交给后台线程
+            await Task.Run(() => _session.StartAsync(dev.Serial, opts, hwnd, progress)
                                   .WaitAsync(TimeSpan.FromSeconds(60)));
             // 先把“正在连接”提示收起来（不擦屏，等第一帧直接盖上去），后面还有停屏等操作
             ClearScreenHint();
@@ -2265,11 +2328,9 @@ public sealed class MainForm : Form
         _miDisconnect.Enabled = false;
         SetNavEnabled(false);
         Status(Lang.T("未连接", "Not connected"));
-        SetScreenHint(Lang.T("已断开连接", "Disconnected"),
-            Lang.T("点下面的按钮就能重新连上。", "Click a button below to connect again."),
-            ConnectHintButtons());
+        ShowIdleHint();   // 断开后画面回到开机那张初始引导页（而不是“已断开”提示）
         _hud.Visible = false;
-        _video.Invalidate();
+        _video.HideSurface();   // 隐藏视频子窗口，让父面板画出初始引导页
     }
 
     private void OnDisconnected(string? reason)
@@ -2373,6 +2434,7 @@ public sealed class MainForm : Form
                 _switchPausedHintShown = false;
                 _switchPauseHintStage = 0;
                 _video.ClearHintKeepFrame();
+                _video.ShowSurface();
                 StatusOk(Lang.T("已连接 Nintendo Switch（SysDVR）", "Connected to Nintendo Switch (SysDVR)"));
             }
             return;
@@ -2914,7 +2976,7 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        try { SaveSettings(); } catch { }
+        if (!_resetting) { try { SaveSettings(); } catch { } }
         try { StopScreenWatch(); StopScreenPowerWatch(); } catch { }
         try { _uiTimer.Stop(); _session.Dispose(); } catch { }
         try { _videoCtx?.Dispose(); _videoCtx = null; } catch { }

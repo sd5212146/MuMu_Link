@@ -129,15 +129,15 @@ public sealed class AppConfig
     /// <summary>连接后自动熄灭掌机屏幕（默认打开）。可在「画面 → 熄灭掌机屏幕」切换。</summary>
     public bool ScreenOffOnConnect { get; set; } = true;
 
-    // 帧生成（补帧）：在电脑上生成中间帧（默认：关闭；内置光流方案 + 目标 120 帧 / 最高 4x）
+    // 帧生成（补帧）：在电脑上生成中间帧（默认：关闭；内置光流方案 + 目标 60 帧 / 最高 2x）
     /// <summary>是否开启帧生成（默认关；「一键设置→画质优先」会打开）。补帧跑在 PC 的 D3D11 上，掌机只负责跑游戏和编码。</summary>
     public bool LsfgEnabled { get; set; }
     /// <summary>Lossless.dll 路径（用户自备，不随程序分发）。留空时自动在程序目录和 DEV\tools\lsfg 里找。</summary>
     public string? LsfgDllPath { get; set; }
-    /// <summary>每个源帧生成几张中间帧：1=2x，2=3x，3=4x（目标帧率为 0 时直接按倍率输出）。</summary>
-    public int LsfgGeneratedFrames { get; set; } = 3;
-    /// <summary>补帧目标帧率上限：0=无上限（按倍率），60/90/120=尽量补到这个帧率就不再往上补。</summary>
-    public int LsfgTargetFps { get; set; } = 120;
+    /// <summary>每个源帧生成几张中间帧：1=2x，2=3x，3=4x（目标帧率为 0 时直接按倍率输出）。默认 2x：最省显卡、适配常见 60Hz 屏。</summary>
+    public int LsfgGeneratedFrames { get; set; } = 1;
+    /// <summary>补帧目标帧率上限：0=无上限（按倍率），60/90/120=尽量补到这个帧率就不再往上补。默认 60（多数屏幕 60Hz）。</summary>
+    public int LsfgTargetFps { get; set; } = 60;
     /// <summary>补帧方案："lossless"=小黄鸭（执行用户自备的 Lossless.dll）/ "builtin"=内置光流补帧（不用任何 DLL）。</summary>
     public string LsfgMode { get; set; } = "builtin";
     /// <summary>投屏哪块屏幕："auto"=跟着亮屏的那块走（折叠屏合盖投外屏、展开投内屏）；也可固定写 display id（"0" 主屏 / "1" 副屏）。</summary>
@@ -193,6 +193,14 @@ public sealed class AppConfig
         }
         catch (Exception e) { Logger.W("配置文件读取失败，使用默认值: " + e.Message); }
 
+        var def = new AppConfig();
+        def.SeedDefaults();
+        return def;
+    }
+
+    /// <summary>造一份出厂默认配置（含内置预设），供「恢复初始设置」使用。</summary>
+    public static AppConfig CreateDefault()
+    {
         var def = new AppConfig();
         def.SeedDefaults();
         return def;

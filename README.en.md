@@ -10,7 +10,7 @@
 
 </div>
 
-> **Download & run (all-in-one package)**: get `MuMuLink-v0.5.1-win-x64.zip` from [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest). Unzip it anywhere and double-click `MuMuLink.exe` — no .NET install, no adb setup needed.
+> **Download & run (all-in-one package)**: get `MuMuLink-v0.6.3-win-x64.zip` from [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest). Unzip it anywhere and double-click `MuMuLink.exe` — no .NET install, no adb setup needed.
 >
 > **Frame generation plugin (separate ZIP)**: the `MuMuLink-LSFG-Lossless-3.2.2.zip` asset on the same page contains the frame-interpolation shader DLL (`Lossless.dll`) the app currently uses. If you want the "Frame generation → Lossless (DLL)" mode, unzip it next to `MuMuLink.exe` (or into `runtime\`) and the app will detect it automatically. You don't need it if you don't use frame generation.
 >
@@ -66,7 +66,7 @@ Handheld screens are small and their speakers are weak. MuMuLink turns the handh
 
 ## Download & run (all-in-one package)
 
-1. Open [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) and download `MuMuLink-v0.5.1-win-x64.zip` (~69 MB); unzip the whole folder anywhere (e.g. `D:\MuMuLink\`)
+1. Open [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) and download `MuMuLink-v0.6.3-win-x64.zip` (~69 MB); unzip the whole folder anywhere (e.g. `D:\MuMuLink\`)
 2. Handheld: enable "Developer options → USB debugging", connect it to the PC with a cable, and tap "Allow" in the prompt
 3. Double-click `MuMuLink.exe` → top menu "Connect → Wired connection"
 
