@@ -33,7 +33,7 @@ public sealed class MainForm : Form
 
     // 菜单项（需要动态改文字/勾选状态）
     private ToolStripMenuItem _miConnect = null!, _miDevices = null!, _miAudio = null!,
-                              _miWireless = null!, _miSwitch = null!, _miDisconnect = null!, _miScreenOff = null!, _miLsfg = null!, _miFsr = null!;
+                              _miWireless = null!, _miSwitch = null!, _miDisconnect = null!, _miScreenOff = null!, _miLsfg = null!, _miFsr = null!, _miHud = null!;
     // 菜单条右侧的安卓三大金刚键
     private ToolStripButton _btnBack = null!, _btnHome = null!, _btnRecents = null!;
     private readonly Dictionary<ToolStripButton, string> _navGlyphs = new();
@@ -591,6 +591,13 @@ public sealed class MainForm : Form
         }
         root.DropDownItems.Add(quick);
 
+        // 显示实时数据（HUD）：常用开关，直接放画面菜单根上（全屏右键菜单是整棵克隆，自动带上）
+        _miHud = Item(Lang.T("显示实时数据", "Show live stats"), (_, _) => ToggleHud());
+        _miHud.Checked = _cfg.Hud;
+        _miHud.ToolTipText = Lang.T("在画面上叠加帧率、延迟、码率等实时数据（位置在「高级设置」里选）",
+            "Overlay FPS, latency, bitrate and more on the picture (the corner is set in Advanced settings)");
+        root.DropDownItems.Add(_miHud);
+
         // 熄灭掌机屏幕：默认打开（连接后自动熄屏），点击立即切换并记成下次连接的默认
         _miScreenOff = new ToolStripMenuItem(Lang.T("熄灭掌机屏幕", "Turn device screen off"))
         {
@@ -601,6 +608,12 @@ public sealed class MainForm : Form
         };
         _miScreenOff.Click += (_, _) => SetDeviceScreenOff(!_miScreenOff.Checked, persist: true);
         root.DropDownItems.Add(_miScreenOff);
+
+        // 掌机输出分辨率：改掌机本身的显示分辨率（wm size/density），常用所以直接放根菜单；弹窗里有预设和「恢复原始」
+        var miRes = Item(Lang.T("掌机输出分辨率…", "Device output resolution…"), (_, _) => ShowDeviceResolutionDialog(this));
+        miRes.ToolTipText = Lang.T("改掌机自己的显示分辨率：调高更清晰、调低更流畅，可一键恢复原始。",
+            "Change the device's own screen resolution: higher = sharper, lower = faster, restorable.");
+        root.DropDownItems.Add(miRes);
 
         // 帧生成（补帧）：在电脑上用 LSFG 把两张画面之间插上中间帧，默认关；具体目标帧率/倍率在「高级设置」里
         _miLsfg = Item(Lang.T("帧生成（补帧 2x）", "Frame generation (2x)"), (_, _) => ToggleLsfg());
@@ -666,7 +679,7 @@ public sealed class MainForm : Form
             "鼠标：左键按下拖动 = 手指点击/滑动；滚轮 = 滚动\n" +
             "键盘：先点一下画面再按，方向键、字母、数字、Enter、Esc 都会传到掌机\n" +
             "按键设置：关于 → 其他设置… → 按键设置…，可把电脑键盘当手柄用（支持 Xbox 和 Switch 布局）\n" +
-            "掌机分辨率：画面 → 高级设置… → 掌机输出分辨率…，可调高更清晰或调低更流畅，能一键恢复原始\n" +
+            "掌机分辨率：画面 → 掌机输出分辨率…，可调高更清晰或调低更流畅，能一键恢复原始\n" +
             "投屏屏幕：画面 → 高级设置… → 投屏屏幕，折叠机合盖时自动投外屏、展开投内屏，也可固定选一块\n" +
             "设备按键：菜单最右边的 返回 / 主页 / 多任务（F1 = 返回，F2 = 主页）\n" +
             "全屏：F11 或双击画面进入；全屏时 Esc 退出，右键弹出菜单，鼠标推到屏幕最上方也会浮出菜单（移开 3 秒自动收起）\n" +
@@ -676,7 +689,7 @@ public sealed class MainForm : Form
             "Mouse: hold left button and drag = tap/swipe; wheel = scroll\n" +
             "Keyboard: click the picture first, then arrow keys, letters, digits, Enter, Esc are sent to the device\n" +
             "Key mapping: About → Other settings… → Key mapping… lets the PC keyboard act as a gamepad (Xbox and Switch layouts)\n" +
-            "Device resolution: Picture → Advanced settings… → Device output resolution… (higher = sharper, lower = faster, restorable)\n" +
+            "Device resolution: Picture → Device output resolution… (higher = sharper, lower = faster, restorable)\n" +
             "Mirrored screen: Picture → Advanced settings… → Mirrored screen (foldables follow the lit screen, cover or main; or pin one)\n" +
             "Device keys: Back / Home / Recents at the right of the menu bar (F1 = Back, F2 = Home)\n" +
             "Fullscreen: F11 or double-click to enter; in fullscreen press Esc to exit, right-click for the menu, or move the mouse to the top edge to reveal it (hides after 3s)\n" +
@@ -1036,6 +1049,15 @@ public sealed class MainForm : Form
                          : Lang.T("已关闭：连接后保持掌机屏幕点亮", "Off: device screen stays on when connecting"));
         }
         SyncScreenMenuCheck();
+    }
+
+    /// <summary>画面菜单根上的「显示实时数据」：切换 HUD 并在状态栏说一声。</summary>
+    private void ToggleHud()
+    {
+        HudOn = !HudOn;
+        SyncMenuChecks();
+        StatusOk(_cfg.Hud ? Lang.T("已显示实时数据", "Live stats shown")
+                          : Lang.T("已隐藏实时数据", "Live stats hidden"));
     }
 
     internal string ScreenTarget => EffectiveScreenTarget;
@@ -2618,6 +2640,7 @@ public sealed class MainForm : Form
                 : Lang.T($"帧生成（补帧 {_cfg.LsfgGeneratedFrames + 1}x）", $"Frame generation ({_cfg.LsfgGeneratedFrames + 1}x)");
         }
         if (_miFsr != null) _miFsr.Checked = _cfg.Current.FsrEnabled;
+        if (_miHud != null) _miHud.Checked = _cfg.Hud;
         SyncScreenMenuCheck();
     }
 

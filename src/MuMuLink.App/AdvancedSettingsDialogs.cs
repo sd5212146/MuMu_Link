@@ -84,6 +84,7 @@ internal sealed class PictureAdvancedDialog : SettingsForm
                    "Output multiplier when unlimited (2x = double the source rate); in target mode it caps how many frames may be added. Higher costs more GPU."));
 
         // 状态文字实时刷新（连接状态、补帧是否真的跑起来变了都要看得见）
+        CheckBox? hudCheck = null;
         void RefreshFgStatus()
         {
             // 菜单或别处改了开关/方案时，勾选框与下拉也跟着变
@@ -100,6 +101,8 @@ internal sealed class PictureAdvancedDialog : SettingsForm
                 fgModeCombo.SelectedIndex = wantMode;
                 fgSync = false;
             }
+            // 从「画面」菜单根开关切了实时数据，弹窗里的勾也要跟上
+            if (hudCheck != null && hudCheck.Checked != main.HudOn) hudCheck.Checked = main.HudOn;
             var (txt, color) = main.LsfgStatus();
             fgStatus.Text = txt;
             fgStatus.ForeColor = color;
@@ -117,7 +120,7 @@ internal sealed class PictureAdvancedDialog : SettingsForm
         right.AddExtraCheck(s3, Lang.T("显示右侧参数面板", "Show settings panel"),
             main.SidePanelVisible, v => main.SidePanelVisible = v,
             Lang.T("在窗口右边展开全部参数，随时调整。", "Shows the full settings panel on the right side."));
-        right.AddExtraCheck(s3, Lang.T("显示实时数据", "Show live stats"),
+        hudCheck = right.AddExtraCheck(s3, Lang.T("显示实时数据", "Show live stats"),
             main.HudOn, v => main.HudOn = v,
             Lang.T("在画面上叠加帧率、延迟、码率等数据。", "Overlay FPS, latency, bitrate and more on the picture."));
         string[] corners =
