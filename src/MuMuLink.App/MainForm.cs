@@ -1102,12 +1102,18 @@ public sealed class MainForm : Form
     internal int LsfgGeneratedFrames => _cfg.LsfgGeneratedFrames;
     /// <summary>补帧方案："lossless"=小黄鸭（Lossless.dll）/ "builtin"=内置光流（不用小黄鸭）。</summary>
     internal string LsfgMode => _cfg.LsfgMode == "builtin" ? "builtin" : "lossless";
+    /// <summary>内置补帧光流精度：4=标准，2=精细（只影响「内置」方案）。</summary>
+    internal int LsfgFlowScale => _cfg.LsfgFlowScale == 2 ? 2 : 4;
+    /// <summary>小黄鸭档位：true=performance（更省显卡、延迟更低），只影响「小黄鸭」方案。</summary>
+    internal bool LsfgPerformance => _cfg.LsfgPerformance;
 
     private void ApplyLsfgToSession()
     {
         string mode = LsfgMode;
         _session.SetLsfg(_cfg.LsfgEnabled, mode == "builtin" ? null : ResolveLsfgDllPath(),
-            _cfg.LsfgGeneratedFrames, _cfg.LsfgTargetFps, mode);
+            _cfg.LsfgGeneratedFrames, _cfg.LsfgTargetFps, mode, LsfgFlowScale);
+        // 档位不在 SetLsfg 参数里（避免改一处要改很多调用点），单独透传一次
+        _session.SetLsfgPerformance(LsfgPerformance);
     }
 
     private void ToggleLsfg() => SetLsfgEnabled(!_cfg.LsfgEnabled, this);
@@ -1234,6 +1240,31 @@ public sealed class MainForm : Form
         ? Lang.T($"目标 {_cfg.LsfgTargetFps} 帧", $"target {_cfg.LsfgTargetFps} fps")
         : Lang.T($"{_cfg.LsfgGeneratedFrames + 1}x", $"{_cfg.LsfgGeneratedFrames + 1}x");
 
+    /// <summary>切换内置补帧的光流精度（4=标准 / 2=精细）：精细档马赛克更细但更吃显卡。</summary>
+    internal void SetLsfgFlowScale(int scale)
+    {
+        scale = scale == 2 ? 2 : 4;
+        if (scale == LsfgFlowScale) return;
+        _cfg.LsfgFlowScale = scale;
+        _cfg.Save();
+        ApplyLsfgToSession();
+        StatusOk(scale == 2
+            ? Lang.T("光流精度: 精细（更细腻，更吃显卡）", "Flow precision: fine (sharper, costs more GPU)")
+            : Lang.T("光流精度: 标准（更省显卡）", "Flow precision: standard (lighter on the GPU)"));
+    }
+
+    /// <summary>切换小黄鸭补帧档位（画质 / 性能）：性能档更省显卡也更跟手，仅对小黄鸭方案有效。</summary>
+    internal void SetLsfgPerformance(bool performance)
+    {
+        if (performance == _cfg.LsfgPerformance) return;
+        _cfg.LsfgPerformance = performance;
+        _cfg.Save();
+        _session.SetLsfgPerformance(performance);
+        StatusOk(performance
+            ? Lang.T("小黄鸭档位: 性能（更省显卡、延迟更低）", "Lossless tier: performance (lighter, lower latency)")
+            : Lang.T("小黄鸭档位: 画质（运动更稳）", "Lossless tier: quality (steadier motion)"));
+    }
+
     /// <summary>帧生成当前到底用没用上（给设置弹窗显示）：选的是哪个方案、能否用、是否真的在跑。</summary>
     internal (string Text, System.Drawing.Color Color) LsfgStatus()
     {
@@ -1244,7 +1275,9 @@ public sealed class MainForm : Form
         string file;
         if (builtin)
         {
-            file = Lang.T("内置光流补帧", "built-in optical-flow frame gen");
+            file = _cfg.LsfgFlowScale == 2
+                ? Lang.T("内置光流补帧（精细）", "built-in optical-flow frame gen (fine)")
+                : Lang.T("内置光流补帧", "built-in optical-flow frame gen");
         }
         else
         {
@@ -1253,7 +1286,9 @@ public sealed class MainForm : Form
                 return (Lang.T("已勾选，但找不到 Lossless.dll（小黄鸭）：点下面「选择…」或方案改用「内置」",
                                 "On, but Lossless.dll (Lossless Scaling) not found: use Browse… below or switch the engine to Built-in"),
                         System.Drawing.Color.FromArgb(235, 175, 80));
-            file = Path.GetFileName(dll);
+            file = Path.GetFileName(dll) + (LsfgPerformance
+                ? Lang.T("（性能档）", " (perf)")
+                : Lang.T("（画质档）", " (quality)"));
         }
         if (_connected)
         {
@@ -2509,9 +2544,13 @@ public sealed class MainForm : Form
             // 把当前参数设置也叠到 HUD 上：补帧方案/目标 与 编码/码率/清晰度/显示方式
             string fgInfo = !_cfg.LsfgEnabled
                 ? Lang.T("补帧 关", "Frame gen off")
-                : Lang.T($"补帧 {(LsfgMode == "builtin" ? "内置" : "小黄鸭")} · {LsfgModeText()} · 最高 {_cfg.LsfgGeneratedFrames + 1}x",
-                         $"Frame gen {(LsfgMode == "builtin" ? "built-in" : "Lossless")} · {LsfgModeText()} · max {_cfg.LsfgGeneratedFrames + 1}x")
+                : Lang.T($"补帧 {(LsfgMode == "builtin" ? "内置" : "小黄鸭")}{(LsfgMode == "builtin" && _cfg.LsfgFlowScale == 2 ? Lang.T("·精细", "·fine") : "")} · {LsfgModeText()} · 最高 {_cfg.LsfgGeneratedFrames + 1}x",
+                         $"Frame gen {(LsfgMode == "builtin" ? "built-in" : "Lossless")}{(LsfgMode == "builtin" && _cfg.LsfgFlowScale == 2 ? "·fine" : "")} · {LsfgModeText()} · max {_cfg.LsfgGeneratedFrames + 1}x")
                   + (_session.LsfgActive ? "" : Lang.T("（未生效）", " (inactive)"));
+            // 分段计时：hold 是真帧被压住的时间（补帧新增延迟），gen 只是命令提交耗时
+            if (_session.LsfgActive && _cfg.LsfgEnabled)
+                fgInfo += Lang.F(" · 压帧{0:F1}ms/补{1}张", " · hold {0:F1}ms/+{1}",
+                    _session.LsfgHoldMs, _session.LsfgLastN);
             string scaleTxt = _cfg.Current.ScaleMode switch
             {
                 1 => Lang.T("铺满", "Stretch"),
@@ -2545,6 +2584,9 @@ public sealed class MainForm : Form
                      $"decode={s.DecodeMs:F1}ms(dmax={s.DecodeMaxMs:F1}) render={s.RenderMs:F1}ms(rmax={s.RenderMaxMs:F1}) dec={_session.DecoderName} " +
                      $"bitrate={s.BitrateMbps:F2}Mbps drop={s.DroppedPackets} audioBuf={_session.Audio.BufferedMs}ms " +
                      $"audioUnder={_session.Audio.Underruns} res={_session.FrameWidth}x{_session.FrameHeight}" +
+                     (_session.LsfgActive
+                         ? $" fgGen={_session.LsfgGenMs:F1}ms fgHold={_session.LsfgHoldMs:F1}ms fgN={_session.LsfgLastN} hz={(_session.RefreshMs > 0.5 ? 1000.0 / _session.RefreshMs : 0):F0}"
+                         : "") +
                      (pump == null ? "" : $" submit={pump.Submits} present={pump.Presents} skipVis={pump.SkippedInvisible} slow={pump.SlowPresents}"));
         }
     }

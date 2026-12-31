@@ -344,16 +344,28 @@ public sealed class D3D11Renderer : IDisposable
     private string? _lsfgLoadedDll;
     private int _lsfgLoadedFrames;
     private string _lsfgLoadedMode = "";
+    private int _lsfgLoadedFlow;
+    private bool _lsfgLoadedPerf;
     private volatile bool _lsfgEnabled;
     private volatile string _lsfgMode = "lossless";
     private volatile string? _lsfgDllPath;
     private volatile int _lsfgFrames = 1;
     private volatile int _lsfgTargetFps;
+    private volatile int _lsfgFlowScale = 2;
+    private volatile bool _lsfgPerf;
     private double _lsfgDebt;
     private bool _lsfgInitFailed;
     private volatile string? _lsfgError;
     private long _outputPresents;
     private long _lastLsfgFrameTs;
+    // 分段计时：gen = 源帧着色 + 补帧命令提交（CPU 段，GPU 仍在异步跑）；
+    // hold = 真帧上屏前被中间帧 pacing 压住的总时长，这才是补帧新增的画面延迟。
+    private double _lsfgGenEwma;
+    private double _lsfgHoldEwma;
+    private int _lsfgLastN;
+    // 屏幕刷新周期（毫秒）；0 = 未探测到。补帧倍率与 pacing 间隔都要按它对齐，否则会被合成器合并。
+    private double _refreshMs;
+    private long _refreshProbeTs;
     /// <summary>源帧间隔超过此值（毫秒，≈ 低于 12fps）判定为“太慢/静止”，跳过插帧只出真帧，避免桌面 0~10 帧时补帧花屏。</summary>
     private const double LsfgMaxGapMs = 80.0;
 
@@ -457,6 +469,39 @@ public sealed class D3D11Renderer : IDisposable
         }
     }
 
+    /// <summary>
+    /// 内置补帧的光流精度（仅对 builtin 方案有效）：4=标准（一个运动矢量管原画面 4x4 像素），
+    /// 2=精细（2x2，马赛克格子更细，但计算量约 6 倍）。改值会重建补帧管线（丢一次历史帧）。
+    /// </summary>
+    public int LsfgFlowScale
+    {
+        get => _lsfgFlowScale;
+        set
+        {
+            int v = value == 2 ? 2 : 4;
+            if (v == _lsfgFlowScale) return;
+            _lsfgFlowScale = v;
+            _lsfgInitFailed = false;
+            Logger.I(v == 2 ? "内置补帧光流精度: 精细（1/2）" : "内置补帧光流精度: 标准（1/4）");
+        }
+    }
+
+    /// <summary>
+    /// 小黄鸭（Lossless）performance 档：着色器换成廉价变体、中间图数量减半，
+    /// GPU 占用与补帧新增延迟都明显下降，代价是快速运动时多一点破碎。内置方案忽略此项。
+    /// </summary>
+    public bool LsfgPerformance
+    {
+        get => _lsfgPerf;
+        set
+        {
+            if (value == _lsfgPerf) return;
+            _lsfgPerf = value;
+            _lsfgInitFailed = false;
+            Logger.I(value ? "小黄鸭补帧: 性能档" : "小黄鸭补帧: 画质档");
+        }
+    }
+
     /// <summary>已 Present 到窗口的输出帧数（补帧开启时是真帧的 2~4 倍）。</summary>
     public long OutputPresents => Interlocked.Read(ref _outputPresents);
 
@@ -465,6 +510,15 @@ public sealed class D3D11Renderer : IDisposable
 
     /// <summary>补帧没起来的原因（供界面显示）；正常时为 null。</summary>
     public string? LsfgError => _lsfgError;
+
+    /// <summary>补帧的 CPU 提交耗时（EWMA，毫秒）。不含 GPU 实际计算，只反映命令排队。</summary>
+    public double LsfgGenMs => _lsfgGenEwma;
+    /// <summary>真帧被中间帧 pacing 压住的时长（EWMA，毫秒）≈ 补帧新增的画面延迟。</summary>
+    public double LsfgHoldMs => _lsfgHoldEwma;
+    /// <summary>最近一个源帧实际补了几张中间帧（受目标帧率与屏幕刷新率封顶后的结果）。</summary>
+    public int LsfgLastN => _lsfgLastN;
+    /// <summary>窗口所在显示器的刷新周期（毫秒），0 = 未知。</summary>
+    public double RefreshMs => _refreshMs;
 
     /// <summary>超分辨率（FSR 1.0：EASU 边缘自适应放大 + RCAS 锐化），把低分辨率源帧放大到窗口视口尺寸。</summary>
     public bool UpscaleEnabled
@@ -507,13 +561,14 @@ public sealed class D3D11Renderer : IDisposable
             Format.R8G8B8A8_UNorm,
             stereo: false,
             bufferUsage: Usage.RenderTargetOutput,
-            bufferCount: 3,
+            bufferCount: SwapBufferCount,
             scaling: Scaling.Stretch,
             swapEffect: SwapEffect.FlipDiscard,
             alphaMode: AlphaMode.Ignore,
             flags: AllowTearing ? SwapChainFlags.AllowTearing : SwapChainFlags.None);
 
         _swapChain = dxgiFactory.CreateSwapChainForHwnd(_device, hwnd, desc, null, null);
+        SetLowFrameLatency();
         CreateRenderTarget(Math.Max(2, width), Math.Max(2, height));
 
         using var adapter = GetAdapter();
@@ -572,6 +627,28 @@ public sealed class D3D11Renderer : IDisposable
         catch { return null; }
     }
 
+    /// <summary>
+    /// Flip 模型下 2 张缓冲就是最低延迟配置（Intel/MS 官方示例同值）：多出的缓冲只是在队里
+    /// 排队，让画面晚一帧显示。ResizeBuffers 必须与创建时同值，所以统一走常量。
+    /// </summary>
+    private const uint SwapBufferCount = 2;
+
+    /// <summary>把 DXGI 的 CPU 预排队列限到 1 帧，避免 Present 早早返回、真帧却在驱动队列里多等一两帧。</summary>
+    private void SetLowFrameLatency()
+    {
+        try
+        {
+            using var chain2 = _swapChain.QueryInterface<IDXGISwapChain2>();
+            if (chain2 == null) return;
+            chain2.MaximumFrameLatency = 1;
+        }
+        catch (Exception e)
+        {
+            // DXGI 1.2 以下没有这个接口，没设成也不影响功能
+            Logger.D("帧延迟上限不支持: " + e.Message);
+        }
+    }
+
     private void CreateRenderTarget(int w, int h)
     {
         _rtv?.Dispose();
@@ -588,7 +665,7 @@ public sealed class D3D11Renderer : IDisposable
         AllowTearing = allow;
         _rtv?.Dispose();
         _rtv = null;
-        var hr = _swapChain.ResizeBuffers(3, (uint)_outW, (uint)_outH, Format.Unknown,
+        var hr = _swapChain.ResizeBuffers(SwapBufferCount, (uint)_outW, (uint)_outH, Format.Unknown,
             allow ? SwapChainFlags.AllowTearing : SwapChainFlags.None);
         if (hr.Failure) Logger.W("切换撕裂支持失败: " + hr.Code + "（需重建窗口才能生效）");
         CreateRenderTarget(_outW, _outH);
@@ -613,7 +690,7 @@ public sealed class D3D11Renderer : IDisposable
         var oldW = _outW; var oldH = _outH;
         _rtv?.Dispose();
         _rtv = null;
-        var hr = _swapChain.ResizeBuffers(3, (uint)width, (uint)height, Format.Unknown, ChainFlags);
+        var hr = _swapChain.ResizeBuffers(SwapBufferCount, (uint)width, (uint)height, Format.Unknown, ChainFlags);
         if (hr.Failure)
         {
             // 改尺寸失败（常见于标志位不匹配或缓冲区正忙）：保留旧尺寸，不要把视口指到缓冲区外面
@@ -883,6 +960,26 @@ public sealed class D3D11Renderer : IDisposable
         _context.Draw(3, 0);
     }
 
+    /// <summary>
+    /// 补帧生成帧专用的廉价超分：EASU 直接写后台缓冲，省掉 RCAS 那一遍全屏 pass。
+    /// 代价是生成帧比真帧稍软（交替会有轻微锐度闪烁），换来更低的 GPU 占用与呈现延迟。
+    /// </summary>
+    private void DrawEasuToBackbuffer(ID3D11ShaderResourceView srv, int srcW, int srcH,
+        int vx, int vy, int dstW, int dstH, float sharp)
+    {
+        _context.PSSetShaderResources(0, new ID3D11ShaderResourceView[] { null! });
+        _context.OMSetRenderTargets(_rtv, null);
+        _context.ClearRenderTargetView(_rtv, new Color4(0f, 0f, 0f, 1f));
+        _context.RSSetViewports(new[] { new Viewport(vx, vy, dstW, dstH, 0f, 1f) });
+        _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        _context.VSSetShader(_vs);
+        _context.PSSetShader(_easuPs);
+        _context.PSSetShaderResources(0, new[] { srv });
+        _context.PSSetSamplers(0, new[] { _sampler });
+        SetFsrParams(srcW, srcH, dstW, dstH, sharp);
+        _context.Draw(3, 0);
+    }
+
     /// <summary>RCAS：把 _upTex 锐化后 1:1 写到交换链视口 (vx, vy, dstW, dstH) 并 Present。</summary>
     private void DrawRcas(int vx, int vy, int dstW, int dstH, float sharp)
     {
@@ -934,8 +1031,13 @@ public sealed class D3D11Renderer : IDisposable
 
         string? keyDll = mode == "builtin" ? null : dll;
         int frames = _lsfgFrames;
+        // 光流精度只对内置方案有意义，小黄鸭模式下记 0，免得切方案时白重建一次
+        int flow = mode == "builtin" ? _lsfgFlowScale : 0;
+        // 反之 performance 档只有小黄鸭实现（内置没这个变体）
+        bool perf = mode != "builtin" && _lsfgPerf;
         if (_lsfg != null && _srcRgba != null && _lsfgW == w && _lsfgH == h &&
-            _lsfgLoadedDll == keyDll && _lsfgLoadedFrames == frames && _lsfgLoadedMode == mode)
+            _lsfgLoadedDll == keyDll && _lsfgLoadedFrames == frames && _lsfgLoadedMode == mode &&
+            _lsfgLoadedFlow == flow && _lsfgLoadedPerf == perf)
             return true;
 
         try
@@ -944,8 +1046,12 @@ public sealed class D3D11Renderer : IDisposable
             EnsureSrcRgba(w, h);
 
             IFrameGenerator gen = mode == "builtin"
-                ? new BuiltInFrameGen(_device, _context, w, h, frames)
-                : new LsfgGenerator(_device, _context, w, h, dll!, new LsfgOptions { GeneratedFrames = frames });
+                ? new BuiltInFrameGen(_device, _context, w, h, frames, flow)
+                : new LsfgGenerator(_device, _context, w, h, dll!, new LsfgOptions
+                {
+                    GeneratedFrames = frames,
+                    Quality = perf ? LsfgQuality.Performance : LsfgQuality.Quality,
+                });
             var dests = new ID3D11ShaderResourceView[gen.GeneratedFrames];
             for (int i = 0; i < dests.Length; i++)
                 dests[i] = _device.CreateShaderResourceView(gen.GetGeneratedTexture(i));
@@ -957,11 +1063,13 @@ public sealed class D3D11Renderer : IDisposable
             _lsfgLoadedDll = keyDll;
             _lsfgLoadedFrames = frames;
             _lsfgLoadedMode = mode;
+            _lsfgLoadedFlow = flow;
+            _lsfgLoadedPerf = perf;
             _lastLsfgFrameTs = 0;
             _lsfgError = null;
             Logger.I(mode == "builtin"
                 ? $"内置补帧就绪: {w}x{h} x{frames + 1}（光流 + 插帧，不用小黄鸭）"
-                : $"LSFG 补帧就绪: {w}x{h} x{frames + 1} ({Path.GetFileName(dll!)})");
+                : $"LSFG 补帧就绪: {w}x{h} x{frames + 1} ({Path.GetFileName(dll!)}, {(perf ? "性能" : "画质")})");
             return true;
         }
         catch (Exception e)
@@ -987,6 +1095,8 @@ public sealed class D3D11Renderer : IDisposable
         _lsfgLoadedDll = null;
         _lsfgLoadedFrames = 0;
         _lsfgLoadedMode = "";
+        _lsfgLoadedFlow = 0;
+        _lsfgLoadedPerf = false;
         _lsfgDebt = 0;
     }
 
@@ -1000,6 +1110,8 @@ public sealed class D3D11Renderer : IDisposable
         int w = frame.Width, h = frame.Height;
         // 超分叠加：放大交给 FSR 时源帧不再提前做 unsharp，避免锐化两次
         bool fsr = _upscaleEnabled && NeedsUpscale(w, h);
+        long freq = System.Diagnostics.Stopwatch.Frequency;
+        long tGen0 = System.Diagnostics.Stopwatch.GetTimestamp();
 
         // 1) NV12 -> RGBA 离屏（已上传到 GPU，后面等的期间占位像素被新帧覆盖也不影响）
         RenderToSrcRgba(w, h, fsr ? 0f : Sharpen);
@@ -1013,8 +1125,11 @@ public sealed class D3D11Renderer : IDisposable
         gen.Run(_srcRgba!);
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        _lsfgGenEwma = _lsfgGenEwma == 0
+            ? (now - tGen0) * 1000.0 / freq
+            : _lsfgGenEwma * 0.85 + (now - tGen0) * 1000.0 / freq * 0.15;
         double gapMs = _lastLsfgFrameTs != 0
-            ? (now - _lastLsfgFrameTs) * 1000.0 / System.Diagnostics.Stopwatch.Frequency
+            ? (now - _lastLsfgFrameTs) * 1000.0 / freq
             : 0;
         _lastLsfgFrameTs = now;
 
@@ -1025,6 +1140,8 @@ public sealed class D3D11Renderer : IDisposable
         if (tooSlow) _lsfgDebt = 0;   // 丢弃积压的补帧债务，帧率回升时不会突然多补几张
 
         // 3) 呈现：历史没攒够时只上真帧；攒够后「中间帧 × n → 真帧」，按 源帧间隔/(n+1) 均匀铺开
+        double refreshMs = ProbeRefreshMs();
+        long hold0 = now;
         if (gen.HistoryReady && !tooSlow)
         {
             int n = gen.GeneratedFrames;
@@ -1049,27 +1166,99 @@ public sealed class D3D11Renderer : IDisposable
                 _lsfgDebt = 0;
             }
 
+            // vblank 容量封顶：一个源周期里塞不下 n+1 张输出帧，多出的要么被合成器合并，
+            // 要么把 Present 阻塞住（60Hz 出 3 张能卡 50ms）反而把真帧压得更晚。
+            // 参考实现同样规则：刷新率 ≥100Hz 才允许 4x，60Hz 只允许 2x。
+            if (refreshMs > 0.5)
+            {
+                int fit = (int)Math.Floor(gapMs / refreshMs) - 1;
+                if (n > fit) n = fit;
+                if (refreshMs > 10.0 && n > 1) n = 1;
+                if (n < 0) n = 0;
+            }
+            _lsfgLastN = n;
+
             if (n > 0)
             {
-                double stepMs = Math.Clamp(gapMs / (n + 1), 0.0, 25.0);
+                // 均匀铺开，但相邻间隔至少一个刷新周期，否则两次 Present 落在同一个 vblank 里等于白花
+                double stepMs = gapMs / (n + 1);
+                if (refreshMs > 0.5 && stepMs < refreshMs) stepMs = refreshMs;
+                if (stepMs > 25) stepMs = 25;
                 for (int i = 0; i < n; i++)
                 {
-                    PresentTexture(_lsfgDests![i], w, h, fsr);
-                    if (i < n - 1) PreciseSleepMs(stepMs);
+                    PresentTexture(_lsfgDests![i], w, h, fsr, false);
+                    // 开垂直同步时 Present 自己会阻塞等 vblank，再睡就是双倍等待
+                    if (i < n - 1 && !VSync) PreciseSleepMs(stepMs);
                 }
-                PreciseSleepMs(stepMs);
+                if (!VSync) PreciseSleepMs(stepMs);
             }
         }
+        long hold1 = System.Diagnostics.Stopwatch.GetTimestamp();
+        double holdMs = gen.HistoryReady && !tooSlow ? (hold1 - hold0) * 1000.0 / freq : 0;
+        _lsfgHoldEwma = _lsfgHoldEwma == 0
+            ? holdMs
+            : _lsfgHoldEwma * 0.85 + holdMs * 0.15;
         PresentTexture(_srcRgbaSrv!, w, h, fsr);
     }
 
-    private void PresentTexture(ID3D11ShaderResourceView srv, int srcW, int srcH, bool fsr)
+    /// <summary>
+    /// 探测窗口所在显示器的刷新周期（毫秒）。每秒最多探一次，跨屏拖动后自动跟上；
+    /// 探测失败返回 0，调用方保持原有行为（不封顶）。
+    /// </summary>
+    private double ProbeRefreshMs()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_refreshMs > 0.5 && now - _refreshProbeTs < System.Diagnostics.Stopwatch.Frequency) return _refreshMs;
+        _refreshProbeTs = now;
+
+        double ms = 0;
+        try
+        {
+            const int MonitorDefaultToNearest = 2;
+            string? device = null;
+            IntPtr mon = Win32Native.MonitorFromWindow(_hwnd, MonitorDefaultToNearest);
+            if (mon != IntPtr.Zero)
+            {
+                var info = new Win32Native.NativeMonitorInfo
+                {
+                    Size = Marshal.SizeOf<Win32Native.NativeMonitorInfo>()
+                };
+                if (Win32Native.GetMonitorInfoW(mon, ref info)) device = info.DeviceName;
+            }
+            var dm = new Win32Native.NativeDevMode();
+            // 两个字段都要合理：DmSize 证明头部偏移读对了（驱动实际报 188，不是文档的 220），
+            // 频率范围防止读到旁边的 dmLogPixels(32) / dmBitsPerPel 之类垃圾值
+            if (Win32Native.EnumDisplaySettingsW(device, Win32Native.EnumCurrentSettings, ref dm)
+                && dm.DmSize >= 150 && dm.DmSize <= 260
+                && dm.DmDisplayFrequency >= 24 && dm.DmDisplayFrequency <= 600)
+                ms = 1000.0 / dm.DmDisplayFrequency;
+        }
+        catch (Exception e)
+        {
+            Logger.D("刷新率探测失败（补帧倍率不封顶）: " + e.Message);
+        }
+        if (ms <= 0.5) return _refreshMs;
+        if (_refreshMs <= 0.5)
+            Logger.I($"屏幕刷新率: {1000.0 / ms:F0}Hz（补帧倍率与节奏按此对齐）");
+        _refreshMs = ms;
+        return _refreshMs;
+    }
+
+    private void PresentTexture(ID3D11ShaderResourceView srv, int srcW, int srcH, bool fsr, bool rcas = true)
     {
         if (fsr)
         {
             var (fx, fy, fw, fh) = ComputeViewport(srcW, srcH);
             int dstW = Math.Max(1, (int)MathF.Round(fw));
             int dstH = Math.Max(1, (int)MathF.Round(fh));
+            if (!rcas)
+            {
+                // 生成帧只跳 RCAS（多出来的一遍全屏锐化 pass），放大质量仍由 EASU 保证；
+                // 补帧开启时每张输出帧都跑一遍超分是 GPU 占用与延迟的主要额外来源。
+                DrawEasuToBackbuffer(srv, srcW, srcH, (int)MathF.Round(fx), (int)MathF.Round(fy), dstW, dstH, RcasSharpness);
+                PresentSwapChain();
+                return;
+            }
             EnsureUpscaled(dstW, dstH);
             DrawEasu(srv, srcW, srcH, dstW, dstH, RcasSharpness);
             DrawRcas((int)MathF.Round(fx), (int)MathF.Round(fy), dstW, dstH, RcasSharpness);

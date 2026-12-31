@@ -170,6 +170,7 @@ public sealed class LsfgGenerator : IFrameGenerator
     private readonly ID3D11DeviceContext _context;
     private readonly List<IDisposable> _owned = new();
     private readonly int _generatedFrames;
+    private readonly int _m;             // 中间图倍率：quality=2，performance=1
     private readonly float _flow;
 
     private readonly ID3D11SamplerState _bnb;
@@ -231,6 +232,10 @@ public sealed class LsfgGenerator : IFrameGenerator
         _flow = 1.0f / flowScale;
         _generatedFrames = Math.Clamp(opt.GeneratedFrames, 1, 3);
         bool perf = opt.Quality == LsfgQuality.Performance;
+        // performance 档不只是换 shader：中间图数量按参考实现减半（m=1 而不是 2），
+        // 只加 shader 偏移却不改纹理规格会让 CS 绑错输入数量，输出整帧算错。
+        int m = perf ? 1 : 2;
+        _m = m;
 
         FlowW = (int)(width / _flow);
         FlowH = (int)(height / _flow);
@@ -284,9 +289,9 @@ public sealed class LsfgGenerator : IFrameGenerator
             _alpha0[i] = new Alpha0Stage
             {
                 HalfW = Math.Max(1, hw), HalfH = Math.Max(1, hh), QuarterW = qw, QuarterH = qh,
-                Temp0 = NewTexs(2, Math.Max(1, hw), Math.Max(1, hh), FmtColor),
-                Temp1 = NewTexs(2, Math.Max(1, hw), Math.Max(1, hh), FmtColor),
-                Images = NewTexs(4, qw, qh, FmtColor),
+                Temp0 = NewTexs(m, Math.Max(1, hw), Math.Max(1, hh), FmtColor),
+                Temp1 = NewTexs(m, Math.Max(1, hw), Math.Max(1, hh), FmtColor),
+                Images = NewTexs(2 * m, qw, qh, FmtColor),
             };
         }
 
@@ -297,7 +302,7 @@ public sealed class LsfgGenerator : IFrameGenerator
             var st = new Alpha1Stage { Temporal = temporal, W = _alpha0[i].QuarterW, H = _alpha0[i].QuarterH };
             st.Images = new GpuTex[temporal][];
             for (int t = 0; t < temporal; t++)
-                st.Images[t] = NewTexs(4, st.W, st.H, FmtColor);
+                st.Images[t] = NewTexs(2 * m, st.W, st.H, FmtColor);
             _alpha1[i] = st;
         }
 
@@ -339,8 +344,8 @@ public sealed class LsfgGenerator : IFrameGenerator
                 p.Gamma1[j] = new Gamma1Stage
                 {
                     W = w, H = h,
-                    Temp0 = NewTexs(4, w, h, FmtColor),
-                    Temp1 = NewTexs(4, w, h, FmtColor),
+                    Temp0 = NewTexs(2 * m, w, h, FmtColor),
+                    Temp1 = NewTexs(2 * m, w, h, FmtColor),
                     Image = NewTex(w, h, FmtHalf4),
                 };
                 if (j < 4) continue;
@@ -349,13 +354,13 @@ public sealed class LsfgGenerator : IFrameGenerator
                 {
                     W = w, H = h,
                     Images0 = NewTexs(3, w, h, FmtColor),
-                    Images1 = NewTexs(2, w, h, FmtColor),
+                    Images1 = NewTexs(m, w, h, FmtColor),
                 };
                 p.Delta1[k] = new Delta1Stage
                 {
                     W = w, H = h,
-                    Temp0 = NewTexs(4, w, h, FmtColor),
-                    Temp1 = NewTexs(4, w, h, FmtColor),
+                    Temp0 = NewTexs(2 * m, w, h, FmtColor),
+                    Temp1 = NewTexs(2 * m, w, h, FmtColor),
                     Image0 = NewTex(w, h, FmtHalf4),
                     Image1 = NewTex(w, h, FmtHalf4),
                 };
@@ -500,26 +505,29 @@ public sealed class LsfgGenerator : IFrameGenerator
                     steps.Add(MakeStep(_shDelta0Set1, srvs1.ToArray(), d0.Images1, new[] { _bnw, _eab }, cb, gx, gy));
                 }
 
-                // delta1：263-266 处理 images0（3->4 张），271-274 处理 images1（2 张）
+                // delta1：263-266 处理 images0（3->2m 张），271-274 处理 images1（m 张）
                 steps.Add(MakeStep(_shDelta1a[0], d0.Images0, d1.Temp0, new[] { _bnb }, cb, gx, gy));
                 steps.Add(MakeStep(_shDelta1a[1], d1.Temp0, d1.Temp1, new[] { _bnb }, cb, gx, gy));
                 steps.Add(MakeStep(_shDelta1a[2], d1.Temp1, d1.Temp0, new[] { _bnb }, cb, gx, gy));
                 {
-                    var srvs = new List<GpuTex>(6);
+                    var srvs = new List<GpuTex>(2 * _m + 2);
                     srvs.AddRange(d1.Temp0);
                     srvs.Add(add0);
                     srvs.Add(_beta1.Images[6 - j]);
                     steps.Add(MakeStep(_shDelta1a[3], srvs.ToArray(), new[] { d1.Image0 }, new[] { _bnb, _eab }, cb, gx, gy));
                 }
-                var t0 = new[] { d1.Temp0[0], d1.Temp0[1] };
-                var t1 = new[] { d1.Temp1[0], d1.Temp1[1] };
+                // images1 那一支只用前 m 张 temp（参考实现 slice(0, m)），performance 档就少一张
+                var t0 = First(d1.Temp0, _m);
+                var t1 = First(d1.Temp1, _m);
                 steps.Add(MakeStep(_shDelta1b[0], d0.Images1, t0, new[] { _bnb }, cb, gx, gy));
                 steps.Add(MakeStep(_shDelta1b[1], t0, t1, new[] { _bnb }, cb, gx, gy));
                 steps.Add(MakeStep(_shDelta1b[2], t1, t0, new[] { _bnb }, cb, gx, gy));
                 {
                     var add2 = k == 0 ? _black : pass.Delta1[k - 1].Image1;
-                    var srvs = new[] { d1.Temp0[0], d1.Temp0[1], add2 };
-                    steps.Add(MakeStep(_shDelta1b[3], srvs, new[] { d1.Image1 }, new[] { _bnb, _eab }, cb, gx, gy));
+                    var srvs = new List<GpuTex>(_m + 1);
+                    srvs.AddRange(t0);
+                    srvs.Add(add2);
+                    steps.Add(MakeStep(_shDelta1b[3], srvs.ToArray(), new[] { d1.Image1 }, new[] { _bnb, _eab }, cb, gx, gy));
                 }
             }
 
@@ -547,6 +555,13 @@ public sealed class LsfgGenerator : IFrameGenerator
 
     private static int Shift(int v, int i) => Math.Max(1, v >> i);
     private static int Div8(int v) => Math.Max(1, (v + 7) >> 3);
+    private static GpuTex[] First(GpuTex[] arr, int n)
+    {
+        if (n >= arr.Length) return arr;
+        var r = new GpuTex[n];
+        Array.Copy(arr, r, n);
+        return r;
+    }
     // mipmaps(255) 每线程写 2x2 个输出像素（32x32 线程组）
     private static int MipGroups(int v)
     {

@@ -140,6 +140,10 @@ public sealed class AppConfig
     public int LsfgTargetFps { get; set; } = 60;
     /// <summary>补帧方案："lossless"=小黄鸭（执行用户自备的 Lossless.dll）/ "builtin"=内置光流补帧（不用任何 DLL）。</summary>
     public string LsfgMode { get; set; } = "builtin";
+    /// <summary>内置补帧的光流精度（仅「内置」方案有效）：4=标准（一个运动矢量管原画面 4x4 像素，省显卡），2=精细（2x2，马赛克格子更细，约多花 6 倍计算）。默认 2（精细，最高画质）。</summary>
+    public int LsfgFlowScale { get; set; } = 2;
+    /// <summary>小黄鸭补帧档位（仅「小黄鸭」方案有效）：true=performance（廉价着色器 + 中间图减半，更省显卡、补帧新增延迟更低），false=quality。默认画质档（最高画质）。</summary>
+    public bool LsfgPerformance { get; set; } = false;
     /// <summary>投屏哪块屏幕："auto"=跟着亮屏的那块走（折叠屏合盖投外屏、展开投内屏）；也可固定写 display id（"0" 主屏 / "1" 副屏）。</summary>
     public string ScreenTarget { get; set; } = "auto";
     public bool FullscreenOnConnect { get; set; }

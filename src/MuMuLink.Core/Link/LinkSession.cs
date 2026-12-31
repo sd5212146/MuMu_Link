@@ -155,6 +155,8 @@ public sealed class LinkSession : IDisposable
     private string _lsfgMode = "lossless";
     private int _lsfgFrames = 1;
     private int _lsfgTargetFps;
+    private int _lsfgFlowScale = 2;
+    private bool _lsfgPerf;
     // 超分辨率（FSR）开关：同补帧，先记住，渲染器建好时应用
     private bool _upscaleEnabled = false;
     private float _fsrSharpness = 0.2f;
@@ -466,15 +468,26 @@ public sealed class LinkSession : IDisposable
     /// <summary>补帧没起来的原因；正常为 null。</summary>
     public string? LsfgError => _renderer?.LsfgError;
 
+    /// <summary>补帧命令提交的 CPU 耗时（毫秒，EWMA）。</summary>
+    public double LsfgGenMs => _renderer?.LsfgGenMs ?? 0;
+    /// <summary>真帧被中间帧 pacing 压住的时长（毫秒，EWMA）≈ 补帧新增延迟。</summary>
+    public double LsfgHoldMs => _renderer?.LsfgHoldMs ?? 0;
+    /// <summary>最近一个源帧实际补了几张中间帧。</summary>
+    public int LsfgLastN => _renderer?.LsfgLastN ?? 0;
+    /// <summary>屏幕刷新周期（毫秒），0 = 未知。</summary>
+    public double RefreshMs => _renderer?.RefreshMs ?? 0;
+
     /// <summary>补帧设置（在 PC 的 D3D11 上生成中间帧）：连接中改立即生效，未连接则连上时应用。
-    /// targetFps=0 表示无上限（按倍率），60/90/120 表示补到这个帧率就不再往上补。</summary>
-    public void SetLsfg(bool enabled, string? dllPath, int generatedFrames = 1, int targetFps = 0, string mode = "lossless")
+    /// targetFps=0 表示无上限（按倍率），60/90/120 表示补到这个帧率就不再往上补。
+    /// flowScale 只对内置方案有效：4=标准光流，2=精细光流（消马赛克，更吃显卡）。</summary>
+    public void SetLsfg(bool enabled, string? dllPath, int generatedFrames = 1, int targetFps = 0, string mode = "lossless", int flowScale = 2)
     {
         _lsfgEnabled = enabled;
         _lsfgDllPath = dllPath;
         _lsfgMode = mode == "builtin" ? "builtin" : "lossless";
         _lsfgFrames = Math.Clamp(generatedFrames, 1, 3);
         _lsfgTargetFps = targetFps;
+        _lsfgFlowScale = flowScale == 2 ? 2 : 4;
         var r = _renderer;
         if (r != null) ApplyLsfgToRenderer(r);
     }
@@ -484,8 +497,18 @@ public sealed class LinkSession : IDisposable
         r.LsfgGeneratedFrames = _lsfgFrames;
         r.LsfgTargetFps = _lsfgTargetFps;
         r.LsfgMode = _lsfgMode;
+        r.LsfgFlowScale = _lsfgFlowScale;
+        r.LsfgPerformance = _lsfgPerf;
         r.LsfgDllPath = _lsfgDllPath;
         r.LsfgEnabled = _lsfgEnabled && (_lsfgMode == "builtin" || !string.IsNullOrEmpty(_lsfgDllPath));
+    }
+
+    /// <summary>小黄鸭补帧的 performance 档（仅对 Lossless 方案有效）：连接中改立即重建管线。</summary>
+    public void SetLsfgPerformance(bool performance)
+    {
+        _lsfgPerf = performance;
+        var r = _renderer;
+        if (r != null) r.LsfgPerformance = performance;
     }
 
     public bool RendererSettings(bool vsync, int scaleMode, int colorMode, float brightness, float contrast, float saturation)

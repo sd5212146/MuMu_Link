@@ -41,6 +41,26 @@ internal sealed class PictureAdvancedDialog : SettingsForm
             main.LsfgMode == "builtin" ? 1 : 0, i => { if (!fgSync) main.SetLsfgMode(i == 1 ? "builtin" : "lossless"); },
             Lang.T("小黄鸭：执行你自备的 Lossless.dll，画质最好；内置：程序自带的光流补帧，不用装/找任何 DLL，画质略逊一点但开箱即用（NVIDIA / AMD / Intel 显卡都能跑）。",
                    "Lossless Scaling: runs your own Lossless.dll for best quality; Built-in: bundled optical-flow frame gen, no DLL required, slightly lower quality, works on NVIDIA / AMD / Intel GPUs."));
+        // 内置方案的光流精度：格子越小马赛克越细，但计算量涨得多（仅对内置生效，小黄鸭档改了也没影响）
+        string[] fgFlowItems =
+        {
+            Lang.T("标准（更省显卡）", "Standard (lighter)"),
+            Lang.T("精细（更细腻，更吃显卡）", "Fine (sharper, heavier)"),
+        };
+        right.AddExtraCombo(sFg, Lang.T("光流精度（内置）", "Flow precision (built-in)"), fgFlowItems,
+            main.LsfgFlowScale == 2 ? 1 : 0, i => main.SetLsfgFlowScale(i == 1 ? 2 : 4),
+            Lang.T("内置补帧把画面切成小格子逐格估计运动，格子太大会看出马赛克状的方块。「精细」把格子边长减半，方块更不明显，快速运动也更准（约多花 6 倍显卡）；默认最高画质「精细」。两个档位都已经做了矢量平滑（中值滤波 + 高斯平滑 + 双线性过渡）与双向流置信度回退。",
+                   "Built-in frame gen estimates motion per small cell; big cells show a blocky mosaic. Fine halves the cell size - much less visible blocking and better motion, at roughly 6x the GPU cost; default is Fine (highest quality). Both modes use vector smoothing (median + gaussian + bilinear) and bidirectional confidence fallback."));
+        // 小黄鸭档位：performance 换廉价着色器变体 + 中间图减半，更省显卡也更跟手（仅对小黄鸭生效）
+        string[] fgQualItems =
+        {
+            Lang.T("画质档（运动更稳）", "Quality (steadier motion)"),
+            Lang.T("性能档（更省显卡、更跟手）", "Performance (lighter, snappier)"),
+        };
+        right.AddExtraCombo(sFg, Lang.T("小黄鸭档位", "Lossless tier"), fgQualItems,
+            main.LsfgPerformance ? 1 : 0, i => main.SetLsfgPerformance(i == 1),
+            Lang.T("「性能」档换用更便宜的着色器并把中间图数量减半，显卡占用和补帧新增的延迟都会降下来；快速运动时画面破碎会比「画质」档多一点。默认最低风险最高画质「画质」档。只对小黄鸭方案有效，内置档不受影响；觉得延迟大或显卡吃紧再选性能档。",
+                   "Performance uses cheaper shader variants and halves the intermediate buffers, cutting GPU load and the latency frame generation adds, at the cost of slightly more break-up in fast motion. Default is Quality (highest quality). Only affects the Lossless engine - pick Performance when latency or GPU load matters."));
         // 导入小黄鸭 DLL：放在方案选择下面，一眼能看到
         var dllBtn = Theme.MakeButton(Lang.T("导入 Lossless.dll…", "Import Lossless.dll…"), 170);
         dllBtn.Click += (_, _) => main.PickLsfgDll(this);
