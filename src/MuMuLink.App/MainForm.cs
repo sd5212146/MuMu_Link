@@ -2981,6 +2981,8 @@ public sealed class MainForm : Form
         try { _uiTimer.Stop(); _session.Dispose(); } catch { }
         try { _videoCtx?.Dispose(); _videoCtx = null; } catch { }
         try { _hud?.Close(); } catch { }
+        // 退出前收掉自己拉起的 adb daemon：它常驻后会锁着 runtime\adb.exe，发布包文件夹删不掉/改不了名
+        try { _adb.ShutdownOwnServer(); } catch { }
         base.OnFormClosing(e);
     }
 }

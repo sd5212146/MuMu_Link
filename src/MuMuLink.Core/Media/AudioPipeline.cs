@@ -81,11 +81,21 @@ public sealed class AudioPipeline : IDisposable
             try { _decoder = OpusCodecFactory.CreateDecoder(_sampleRate, _channels); }
             catch (Exception e) { Logger.E("Opus 解码器创建失败", e); return; }
 
+            // 真机踩坑（2026-12-31 闪退）：默认输出设备状态脏时（刚切换设备/声卡驱动抽风），
+            // WasapiOut.Init 里的 IAudioClient.Initialize 会抛原生访问违例——这种异常 try/catch 接不住，
+            // 整个进程直接死。先用只读的 IsFormatSupported 探测（不支持时 Init 只会抛可捕获的 COMException），
+            // 探测失败就重取默认设备再试一次；还不行直接放弃声音（投屏不受影响）。
+            if (!ProbeDevice())
+            {
+                Logger.W("音频输出设备不可用，本次跳过声音（画面不受影响）");
+                try { _device?.Dispose(); } catch { }
+                _device = null;
+                _running = false;
+                return;
+            }
+
             try
             {
-                var devices = new MMDeviceEnumerator();
-                _device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-                devices.Dispose();
                 _out = new WasapiOut(_device, AudioClientShareMode.Shared, false, Math.Max(5, LatencyMs));
                 _out.Init(new PcmSource(this));
                 _out.Play();
@@ -102,6 +112,30 @@ public sealed class AudioPipeline : IDisposable
                 _running = false;
             }
         }
+    }
+
+    /// <summary>取默认输出设备并探测共享模式是否支持当前浮点格式；失败重取一次再试。</summary>
+    private bool ProbeDevice()
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                if (attempt > 0)
+                {
+                    try { _device?.Dispose(); } catch { }
+                    _device = null;
+                }
+                var devices = new MMDeviceEnumerator();
+                _device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                devices.Dispose();
+                var fmt = WaveFormat.CreateIeeeFloatWaveFormat(_sampleRate, _channels);
+                if (_device.AudioClient.IsFormatSupported(AudioClientShareMode.Shared, fmt)) return true;
+                Logger.W($"输出设备 {_device.FriendlyName} 不支持 {_sampleRate}Hz/{_channels}ch，重试");
+            }
+            catch (Exception e) { Logger.W("查询音频输出设备失败: " + e.Message); }
+        }
+        return false;
     }
 
     public void Stop()

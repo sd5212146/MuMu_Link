@@ -78,6 +78,50 @@ public sealed class AdbManager
         if (!r.Ok) Logger.W("adb start-server 返回异常: " + r.StdErr.Trim());
     }
 
+    /// <summary>
+    /// 程序退出时收掉自己拉起的 adb server：adb daemon 是脱离父进程常驻的，不管就会一直锁着
+    /// runtime\adb.exe，导致发布包文件夹删不掉/改不了名。只碰从本路径启动的 adb 进程，
+    /// 用户自己装的 platform-tools 不动。
+    /// </summary>
+    public void ShutdownOwnServer()
+    {
+        try
+        {
+            if (!HasOwnAdbProcess()) return;
+            Run("kill-server", 5000);
+            // kill-server 偶发残留（daemon 正忙）：再按路径强杀一次兜底
+            foreach (var pr in Process.GetProcessesByName("adb"))
+            {
+                try
+                {
+                    if (string.Equals(pr.MainModule?.FileName, AdbPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        pr.Kill(true);
+                        pr.WaitForExit(2000);
+                    }
+                }
+                catch { /* 权限不够就跳过 */ }
+                finally { pr.Dispose(); }
+            }
+        }
+        catch (Exception e) { Logger.D("adb 收尾失败: " + e.Message); }
+    }
+
+    private bool HasOwnAdbProcess()
+    {
+        foreach (var pr in Process.GetProcessesByName("adb"))
+        {
+            try
+            {
+                if (string.Equals(pr.MainModule?.FileName, AdbPath, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            catch { /* 个别进程读不到 MainModule */ }
+            finally { pr.Dispose(); }
+        }
+        return false;
+    }
+
     public List<AdbDevice> ListDevices()
     {
         var list = new List<AdbDevice>();

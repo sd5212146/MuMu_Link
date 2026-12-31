@@ -119,7 +119,9 @@ public sealed class SettingsPanel : Panel
             Font = Theme.UiFont,
             Margin = new Padding(2, 0, 14, 0),
         };
-        int needW = TextRenderer.MeasureText(label, Theme.UiFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width + 22;
+        // 用 AutoSize 标签自己的 PreferredSize 测宽：MeasureText 传 int.MaxValue 当宽度在高 DPI 下会偏小 20~30px，
+        // 导致标签列估窄、最后一个字被裁（项目老坑，见 DEV/MEMORY.md）
+        int needW = name.PreferredSize.Width + 22;
         if (needW > _labelColW)
         {
             _labelColW = needW;
