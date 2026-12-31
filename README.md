@@ -127,7 +127,7 @@ dotnet build MuMuLink.sln -c Debug -v q --nologo
 | 按键设置里绑定的键（默认 `J`=A、`K`=B、`U`=X、`I`=Y…） | 当成掌机手柄按键（先在「关于 → 其他设置… → 按键设置…」勾选启用；窗口切走自动松开，不会卡键） |
 | `F5` | 有线连接 |
 
-**连接**：有线连接 / 无线连接 / 连接 Switch / 断开连接 / 快捷检查 /（多台设备时）换一台设备。
+**连接**：有线连接 / 无线连接 / 连接 Switch / 断开连接 / 快捷检查 /（多台设备时）换一台设备 / 退出。
 - 「连接 Switch」：投 Nintendo Switch（破解版 + SysDVR 网络模式）的游戏画面 720p30 与声音，点开弹窗上半部分是 11 步图文教程（Switch 端 6 步 + 电脑端 5 步）、下半部分搜索并连接；Switch 端用的 SysDVR 是第三方开源项目（作者 exelix11），可从同页附件 `MuMuLink-SysDVR-v6.3.zip` 下载；详见 [`docs/Switch-SysDVR.md`](docs/Switch-SysDVR.md)；
 - 「有线连接」找不到设备时直接弹出四步图文指引并带「我再查一次」；
 - 「无线连接」一键完成：记住的地址 → 插线 `adb tcpip` 开通 → mDNS 搜索，首次插线开通后，掌机不重启就不用再插线；

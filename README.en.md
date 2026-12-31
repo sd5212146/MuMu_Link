@@ -125,7 +125,7 @@ Top menu: **Connect / Picture / Sound / About**; at the far right of the menu ba
 | Keys bound in Key mapping (default `J`=A, `K`=B, `U`=X, `I`=Y…) | Act as handheld gamepad buttons (enable first in "About → Other settings… → Key mapping…"; keys release automatically when the window loses focus, so nothing gets stuck) |
 | `F5` | Wired connection |
 
-**Connect**: Wired connection / Wireless connection / Connect Switch / Disconnect / Quick check / (with multiple devices) Switch device.
+**Connect**: Wired connection / Wireless connection / Connect Switch / Disconnect / Quick check / (with multiple devices) Switch device / Quit.
 - "Connect Switch": streams a Nintendo Switch (modded + SysDVR network mode) game picture at 720p30 with audio; the upper half of the dialog is an 11-step illustrated guide (6 steps on the Switch + 5 on the PC), the lower half discovers and connects. The Switch-side SysDVR is a third-party open-source project by exelix11 and is available as the `MuMuLink-SysDVR-v6.3.zip` asset on the same release page; see [`docs/Switch-SysDVR.md`](docs/Switch-SysDVR.md) (Chinese);
 - If "Wired connection" finds no device, it opens a four-step illustrated guide with a "Check again" button;
 - "Wireless connection" is one click: remembered address → plug in and enable `adb tcpip` → mDNS discovery; once enabled the first time, you won't need the cable again until the handheld reboots;

@@ -377,7 +377,23 @@ public sealed class MainForm : Form
         _miDevices = new ToolStripMenuItem(Lang.T("换一台设备", "Switch device")) { ForeColor = Theme.Text, Visible = false };
         root.DropDownItems.Add(_miDevices);
 
+        root.DropDownItems.Add(new ToolStripSeparator());
+
+        // 退出：一次做完断开 → 关掉 adb → 关闭程序，不让 adb 进程留在后台
+        var exit = Item(Lang.T("退出", "Quit"), (_, _) => ExitApp());
+        exit.ToolTipText = Lang.T("断开当前连接、关闭后台 adb 进程并退出程序",
+            "Disconnect, stop the background adb process and quit");
+        root.DropDownItems.Add(exit);
+
         root.DropDownOpening += (_, _) => RefreshDevicesMenuAsync();
+    }
+
+    /// <summary>退出程序：先断开当前连接（停会话），再收掉自己拉起的 adb 进程，最后关主窗口退出。</summary>
+    private void ExitApp()
+    {
+        try { Disconnect(); } catch (Exception e) { Logger.W("退出前断开失败: " + e.Message); }
+        try { _adb.ShutdownOwnServer(); } catch { }
+        Close();
     }
 
     /// <summary>
