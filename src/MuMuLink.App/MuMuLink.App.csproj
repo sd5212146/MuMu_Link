@@ -9,7 +9,7 @@
     <Platforms>x64</Platforms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>mumulink.ico</ApplicationIcon>
-    <Version>0.7.1</Version>
+    <Version>0.7.2</Version>
     <Product>MuMuLink</Product>
     <Company>MuMuLink</Company>
   </PropertyGroup>

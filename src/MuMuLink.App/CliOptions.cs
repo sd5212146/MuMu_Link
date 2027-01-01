@@ -21,6 +21,8 @@ public sealed class CliOptions
     public int SelfTestSeconds { get; private set; } = 20;
     /// <summary>--cast：本次启动直接开启「投送到安卓设备」转播（不写入配置，测试/自动化用）。</summary>
     public bool Cast { get; private set; }
+    /// <summary>--dlg=picture|other：启动后直接弹出对应设置窗（开发自检 / 截图核对用，不影响正常使用）。</summary>
+    public string? Dialog { get; private set; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -47,6 +49,7 @@ public sealed class CliOptions
                 case "profile": o.Profile = val; break;
                 case "screen": case "display": if (val.Length > 0) o.ScreenTarget = val; break;
                 case "cast": o.Cast = true; break;
+                case "dlg": case "dialog": if (val.Length > 0) o.Dialog = val.ToLowerInvariant(); break;
                 case "seconds": if (int.TryParse(val, out int s)) o.SelfTestSeconds = Math.Clamp(s, 5, 600); break;
             }
         }

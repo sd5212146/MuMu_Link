@@ -27,6 +27,32 @@ internal sealed class SectionLabel : Label
 }
 
 /// <summary>
+/// 分组内的小标题（比 SectionLabel 弱一档）：浅底横条 + 左侧主题色小竖条。
+/// 用来在同一个分组里再切小区块（例如帧生成分组下的「小黄鸭 / 帧混合 / 内置光流」三套设置）。
+/// </summary>
+internal sealed class SubLabel : Label
+{
+    public SubLabel()
+    {
+        ForeColor = Theme.Text;
+        Font = Theme.UiBold;
+        TextAlign = ContentAlignment.MiddleLeft;
+        BackColor = System.Drawing.Color.Transparent;
+        Padding = new Padding(12, 0, 0, 0);
+        AutoEllipsis = true;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        // 底色比面板亮一档（BarBack 与 PanelBack 差得太小，看不出是一条带），左加一条主题色短竖条
+        e.Graphics.Clear(Theme.SectionBack);
+        using var b = new SolidBrush(Theme.Accent);
+        e.Graphics.FillRectangle(b, 5, (Height - 12) / 2, 2, 12);
+        base.OnPaint(e);
+    }
+}
+
+/// <summary>
 /// 右侧参数面板：按"画面 / 声音 / 操作 / 显示 / 掌机行为"分组，滑块带实时数值。
 /// 标签列按文字自动定宽（不再写死像素宽，中文英文都不会被截断）；
 /// 每一行都有鼠标悬停的人话解释。
@@ -148,7 +174,7 @@ public sealed class SettingsPanel : Panel
             t.Controls.Add(value, 2, r);
         }
         t.RowCount = r + 1;
-        t.Height = t.Padding.Top + t.Padding.Bottom + RowH * t.RowCount;
+        UpdateTableHeight(t);
 
         // 鼠标停上去就用人话解释这一行是干什么的
         if (!string.IsNullOrEmpty(tip))
@@ -175,6 +201,44 @@ public sealed class SettingsPanel : Panel
     }
 
     private Label MakeValue() => new() { AutoSize = false, Text = "" };
+
+    /// <summary>表格实际高度：按 RowStyles 累加（有非 32 高的小标题行、空行，不能按行数乘 RowH）。</summary>
+    private static void UpdateTableHeight(TableLayoutPanel t)
+    {
+        int h = t.Padding.Top + t.Padding.Bottom;
+        foreach (RowStyle rs in t.RowStyles) h += (int)rs.Height;
+        t.Height = h;
+    }
+
+    /// <summary>
+    /// 分组内的小标题（例如「① 小黄鸭（Lossless.dll）」）：上面自动垫一段空白，让不同方案的设置明显隔开。
+    /// </summary>
+    public void AddGroupHead(TableLayoutPanel t, string title, string? tip = null)
+    {
+        AddGap(t, 8);
+        int r = t.RowCount;
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        var head = new SubLabel
+        {
+            Text = title,
+            AutoSize = false,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(2, 0, 0, 0),
+        };
+        t.Controls.Add(head, 0, r);
+        t.SetColumnSpan(head, 3);
+        t.RowCount = r + 1;
+        UpdateTableHeight(t);
+        if (!string.IsNullOrEmpty(tip)) _tip.SetToolTip(head, tip!);
+    }
+
+    /// <summary>分组内的一段空白行（把两组设置隔开）。</summary>
+    public void AddGap(TableLayoutPanel t, int h = 8)
+    {
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
+        t.RowCount = t.RowCount + 1;
+        UpdateTableHeight(t);
+    }
 
     /// <summary>弹窗里额外加一行：左边标签，右边放按钮等固定宽度控件（不拉伸）。</summary>
     public void AddActionRow(TableLayoutPanel t, string label, Control control, string? tip = null)
@@ -233,7 +297,7 @@ public sealed class SettingsPanel : Panel
     /// <summary>
     /// 内容实际需要的高度：弹窗按它决定高度，避免只有几行却空一大截。
     /// 不依赖布局引擎（弹窗构造函数里控件还没取句柄，AutoSize 算不准）：
-    /// 表格每行固定 32，直接按 RowStyles 累加。
+    /// 行高全部由 Row() / AddGroupHead() / AddGap() 写进 RowStyles，直接累加。
     /// </summary>
     public int ContentHeight
     {
@@ -247,7 +311,7 @@ public sealed class SettingsPanel : Panel
                 {
                     h = t.Padding.Top + t.Padding.Bottom;
                     foreach (RowStyle rs in t.RowStyles)
-                        h += (int)Math.Max(20, rs.Height);
+                        h += (int)rs.Height;
                 }
                 else h = c.Height;
                 y += h + c.Margin.Top + c.Margin.Bottom;

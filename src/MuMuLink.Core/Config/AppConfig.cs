@@ -132,7 +132,7 @@ public sealed class AppConfig
     /// MuMuLink 接收端 App 能自动发现并观看当前投屏画面和声音。默认关（不主动开端口）。</summary>
     public bool CastRelayEnabled { get; set; }
 
-    // 帧生成（补帧）：在电脑上生成中间帧（默认：关闭；内置光流方案 + 目标 60 帧 / 最高 2x）
+    // 帧生成（补帧）：在电脑上生成中间帧（默认：关闭；帧混合方案 + 目标 60 帧 / 最高 2x）
     /// <summary>是否开启帧生成（默认关；「一键设置→画质优先」会打开）。补帧跑在 PC 的 D3D11 上，掌机只负责跑游戏和编码。</summary>
     public bool LsfgEnabled { get; set; }
     /// <summary>Lossless.dll 路径（用户自备，不随程序分发）。留空时自动在程序目录和 DEV\tools\lsfg 里找。</summary>
@@ -141,8 +141,10 @@ public sealed class AppConfig
     public int LsfgGeneratedFrames { get; set; } = 1;
     /// <summary>补帧目标帧率上限：0=无上限（按倍率），60/90/120=尽量补到这个帧率就不再往上补。默认 60（多数屏幕 60Hz）。</summary>
     public int LsfgTargetFps { get; set; } = 60;
-    /// <summary>补帧方案："lossless"=小黄鸭（执行用户自备的 Lossless.dll）/ "builtin"=内置光流补帧（不用任何 DLL）。</summary>
-    public string LsfgMode { get; set; } = "builtin";
+    /// <summary>补帧方案："lossless"=小黄鸭（执行用户自备的 Lossless.dll）/ "blend"=帧混合（前后两帧淡入淡出，不算运动）/ "builtin"=内置光流补帧（不用任何 DLL）。默认 blend：不依赖外部文件、零额外延迟、永不破面，风险最低。</summary>
+    public string LsfgMode { get; set; } = "blend";
+    /// <summary>旧版本的默认方案是「内置光流」（用户大多没主动选过）：一次性把它换成新的默认「帧混合」，只跑一次，之后用户自己选的不再插手。</summary>
+    public bool LsfgBlendMigrated { get; set; }
     /// <summary>内置补帧的光流精度（仅「内置」方案有效）：4=标准（一个运动矢量管原画面 4x4 像素，省显卡），2=精细（2x2，马赛克格子更细，约多花 6 倍计算）。默认 2（精细，最高画质）。</summary>
     public int LsfgFlowScale { get; set; } = 2;
     /// <summary>小黄鸭补帧档位（仅「小黄鸭」方案有效）：true=performance（廉价着色器 + 中间图减半，更省显卡、补帧新增延迟更低），false=quality。默认画质档（最高画质）。</summary>
@@ -230,6 +232,12 @@ public sealed class AppConfig
         if (Profiles.Count == 0) SeedDefaults();
         foreach (var p in PresetFactory.BuiltIn())
             if (Profiles.All(x => x.Name != p.Name)) Profiles.Add(p);
+        // 补帧默认档迁移：老配置里停留在旧默认值「内置光流」的改推「帧混合」（不依赖 DLL、永不破面）
+        if (!LsfgBlendMigrated)
+        {
+            LsfgBlendMigrated = true;
+            if (LsfgMode == "builtin") { LsfgMode = "blend"; Save(); }
+        }
     }
 
     private void SeedDefaults() => Profiles.AddRange(PresetFactory.BuiltIn());

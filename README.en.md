@@ -10,9 +10,9 @@
 
 </div>
 
-> **Download & run (all-in-one package)**: get `MuMuLink-v0.7.1-win-x64.zip` from [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest). Unzip it anywhere and double-click `MuMuLink.exe` — no .NET install, no adb setup needed.
+> **Download & run (all-in-one package)**: get `MuMuLink-v0.7.2-win-x64.zip` from [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest). Unzip it anywhere and double-click `MuMuLink.exe` — no .NET install, no adb setup needed.
 >
-> **Android receiver (separate project)**: the TV-side app that mirrors your handheld to an Android TV / portable screen now lives in its own repo, [MuMuLink-Receiver](https://github.com/sd5212146/MuMuLink-Receiver) — grab `MuMuLink-Receiver.apk` from its Releases (FSR upscaling + frame interpolation + HUD, bilingual; no PC required on the TV).
+> **Android receiver (separate project)**: the TV-side app that mirrors your handheld to an Android TV / portable screen now lives in its own repo, [MuMuLink-Receiver](https://github.com/sd5212146/MuMuLink-Receiver) — grab `MuMuLink-Receiver.apk` from its Releases (FSR upscaling + frame interpolation + HUD, bilingual, with a built-in offline how-to page; no PC required on the TV).
 >
 > **Frame generation plugin (separate ZIP)**: the `MuMuLink-LSFG-Lossless-3.2.2.zip` asset on the same page contains the frame-interpolation shader DLL (`Lossless.dll`) the app currently uses. If you want the "Frame generation → Lossless (DLL)" mode, unzip it next to `MuMuLink.exe` (or into `runtime\`) and the app will detect it automatically. You don't need it if you don't use frame generation.
 >
@@ -54,7 +54,7 @@ Handheld screens are small and their speakers are weak. MuMuLink turns the handh
 - Screen is streamed over USB or Wi-Fi and **measured stable 60 fps with an in-process pipeline latency of 1.5 ms** (decode ~1 ms + present ~0.5 ms)
 - Handheld audio is synced to PC speakers (48 kHz stereo), with adjustable buffer and audio/video offset; **toggling audio on/off takes effect in 2–4 s without reconnecting**
 - When the picture isn't smooth or sharp enough:
-  - **Frame generation** ("Picture → Frame generation"): inserts intermediate frames on the PC, lifting a 30–40 fps game to 60–80 fps; offers two backends — "Lossless (Lossless.dll)" and "Built-in (no DLL)"; off by default, and turning it on warns that latency increases slightly
+  - **Frame generation** ("Picture → Frame generation"): inserts intermediate frames on the PC, lifting a 30–40 fps game to 60–80 fps; three engines to pick from — **Frame blend (default)** / built-in optical flow / Lossless Scaling (needs your own `Lossless.dll`). Off by default, and turning it on warns that latency increases slightly; in "Picture → Advanced settings…" the options of the three engines are grouped into separate blocks with gaps between them, so you only read the group that matches your pick
   - **Super resolution (FSR 1.0)** ("Picture → Super resolution (FSR)"): smartly upscales a low-resolution picture to the window size — sharper edges than plain stretching; the advanced settings have a dedicated "FSR Sharpness" slider; off by default
   - **One-click presets** ("Picture → One-click preset"): default is Speed-first (both off); picking Quality-first turns frame generation and FSR on, picking Speed-first turns them off
 - Live stats (HUD) are on by default and now sit in the **top-right corner** (change or hide in "Picture → Advanced settings… → Show live stats & position")
@@ -68,7 +68,7 @@ Handheld screens are small and their speakers are weak. MuMuLink turns the handh
 
 ## Download & run (all-in-one package)
 
-1. Open [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) and download `MuMuLink-v0.7.1-win-x64.zip` (~69 MB); unzip the whole folder anywhere (e.g. `D:\MuMuLink\`)
+1. Open [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) and download `MuMuLink-v0.7.2-win-x64.zip` (~69 MB); unzip the whole folder anywhere (e.g. `D:\MuMuLink\`)
 2. Handheld: enable "Developer options → USB debugging", connect it to the PC with a cable, and tap "Allow" in the prompt
 3. Double-click `MuMuLink.exe` → top menu "Connect → Wired connection"
 
@@ -133,7 +133,7 @@ Top menu: **Connect / Picture / Sound / About**; at the far right of the menu ba
 - "Wireless connection" is one click: remembered address → plug in and enable `adb tcpip` → mDNS discovery; once enabled the first time, you won't need the cable again until the handheld reboots;
 - "Quick check" lists 9 checks (OS / adb / USB channel / device connection / handheld sleep / scrcpy-server / decoder / config / data folder), with a "Fix" button for anything it can repair automatically.
 
-**Picture**: One-click preset (Quality-first / Speed-first) / Turn off handheld screen / Frame generation / Super resolution (FSR) / Advanced settings… (a two-column dialog: left column "Picture", "Controls", "Super resolution (FSR upscale)", "Display" — encoding, sharpness, FSR toggle and FSR sharpness, display effects, how the picture fills the window, etc.; right column "Window & overlay", "Mirroring & handheld" — auto-fit window to picture, right-side stats panel, live stats & position, fullscreen, mirror display (Auto / Main / Cover), handheld output resolution…, turn off handheld screen, rotate 90°).
+**Picture**: One-click preset (Quality-first / Speed-first) / Turn off handheld screen / Frame generation / Super resolution (FSR) / Advanced settings… (a two-column dialog: left column "Picture", "Controls", "Super resolution (FSR upscale)", "Display" — encoding, sharpness, FSR toggle and FSR sharpness, display effects, how the picture fills the window, etc.; right column "Frame generation", "Window & overlay", "Mirroring & handheld" — pick one of three engines grouped by engine (Lossless Scaling / frame blend / built-in optical flow, plus the shared frame-rate rows), auto-fit window to picture, right-side stats panel, live stats & position, fullscreen, mirror display (Auto / Main / Cover), handheld output resolution…, turn off handheld screen, rotate 90°).
 
 **Sound**: Use device audio (toggle applies immediately, ~2–4 s, the picture flickers once) / Sound settings… (audio on, buffer, delay, volume — applied instantly).
 

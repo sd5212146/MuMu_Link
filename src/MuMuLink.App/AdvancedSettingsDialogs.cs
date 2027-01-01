@@ -27,48 +27,71 @@ internal sealed class PictureAdvancedDialog : SettingsForm
         bool fgSync = false;
         var fgCheck = right.AddExtraCheck(sFg, Lang.T("开启帧生成", "Enable frame generation"),
             main.LsfgEnabled, v => { if (!fgSync) main.SetLsfgEnabled(v, this); },
-            Lang.T("在电脑上把两张画面之间插上中间帧，让 30~40 帧的游戏更顺（开启后延迟会稍微增加一点）；可选「小黄鸭」（需要自备正版 Lossless.dll，程序不附带）或「内置」光流补帧（不用装任何东西）。",
-                   "Generates in-between frames on the PC so 30-40 fps games look smoother (adds a little latency); pick Lossless Scaling (needs your own Lossless.dll, not bundled) or the built-in optical-flow engine (no extra files)."));
+            Lang.T("在电脑上把两张画面之间插上中间帧，让 30~40 帧的游戏更顺（开启后延迟会稍微增加一点）。下面三选一：小黄鸭 / 帧混合（默认）/ 内置光流。",
+                   "Generates in-between frames on the PC so 30-40 fps games look smoother (adds a little latency). Pick one of three engines below: Lossless Scaling / frame blend (default) / built-in optical flow."));
         var fgStatus = right.AddExtraStatus(sFg, Lang.T("当前状态", "Status"), "",
             Lang.T("实时显示补帧到底用没用上：未开启 / 找不到小黄鸭的 Lossless.dll / 已开启但连上才生效 / 正在使用哪个方案和模式。",
                    "Shows whether frame generation is really active: off / Lossless.dll missing / on but waiting for connection / which engine and mode is in use."));
         string[] fgModeItems =
         {
-            Lang.T("小黄鸭（Lossless.dll）", "Lossless Scaling (Lossless.dll)"),
+            Lang.T("小黄鸭（Lossless.dll，需自备）", "Lossless Scaling (Lossless.dll, bring your own)"),
+            Lang.T("帧混合（默认，最省、不会破面）", "Frame blend (default: cheapest, no tearing)"),
             Lang.T("内置光流（不用小黄鸭）", "Built-in optical flow (no Lossless.dll)"),
-            Lang.T("帧混合（最省、不会破面）", "Frame blend (cheapest, no tearing)"),
         };
+        // 下拉里的顺序 = 下面小标题的分组顺序：0=小黄鸭 / 1=帧混合 / 2=内置光流
+        int FgIndex(string mode) => mode == "blend" ? 1 : mode == "builtin" ? 2 : 0;
         var fgModeCombo = right.AddExtraCombo(sFg, Lang.T("补帧方案", "Engine"), fgModeItems,
-            main.LsfgMode == "builtin" ? 1 : main.LsfgMode == "blend" ? 2 : 0,
-            i => { if (!fgSync) main.SetLsfgMode(i switch { 1 => "builtin", 2 => "blend", _ => "lossless" }); },
-            Lang.T("小黄鸭：执行你自备的 Lossless.dll，画质最好；内置光流：程序自带，不用找任何 DLL，边缘最实但快速动画偶尔会破面；帧混合：只把前后两帧淡入淡出，不算运动，所以几乎不耗显卡、永远不会破面，代价是快动作有重影（动画类内容、大屏看片反而最耐看）。",
-                   "Lossless Scaling: runs your own Lossless.dll for best quality; Built-in optical flow: bundled, no DLL, crispest edges but can tear on fast animation; Frame blend: just cross-fades the two frames, no motion search, so it costs almost nothing and can never tear - the trade-off is ghosting on fast motion (often the nicest look for animated content and video)."));
-        // 内置方案的光流精度：格子越小马赛克越细，但计算量涨得多（仅对内置生效，小黄鸭档改了也没影响）
-        string[] fgFlowItems =
-        {
-            Lang.T("标准（更省显卡）", "Standard (lighter)"),
-            Lang.T("精细（更细腻，更吃显卡）", "Fine (sharper, heavier)"),
-        };
-        right.AddExtraCombo(sFg, Lang.T("光流精度（内置）", "Flow precision (built-in)"), fgFlowItems,
-            main.LsfgFlowScale == 2 ? 1 : 0, i => main.SetLsfgFlowScale(i == 1 ? 2 : 4),
-            Lang.T("内置补帧把画面切成小格子逐格估计运动，格子太大会看出马赛克状的方块。「精细」把格子边长减半，方块更不明显，快速运动也更准（约多花 6 倍显卡）；默认最高画质「精细」。两个档位都已经做了矢量平滑（中值滤波 + 高斯平滑 + 双线性过渡）与双向流置信度回退。",
-                   "Built-in frame gen estimates motion per small cell; big cells show a blocky mosaic. Fine halves the cell size - much less visible blocking and better motion, at roughly 6x the GPU cost; default is Fine (highest quality). Both modes use vector smoothing (median + gaussian + bilinear) and bidirectional confidence fallback."));
+            FgIndex(main.LsfgMode),
+            i => { if (!fgSync) main.SetLsfgMode(i switch { 1 => "blend", 2 => "builtin", _ => "lossless" }); },
+            Lang.T("小黄鸭：执行你自备的 Lossless.dll，画质最好，但这个文件程序不附带，要自己导入；帧混合：只把前后两帧淡入淡出，不算运动，所以几乎不耗显卡、永远不会破面，代价是快动作有重影（默认档，动画类内容、大屏看片反而最耐看）；内置光流：程序自带、不用找 DLL，边缘最实，但快速动画偶尔会破面。选定方案后只看对应那一组的设置就行。",
+                   "Lossless Scaling: runs your own Lossless.dll for the best quality, but that file is not bundled - import it yourself; Frame blend: cross-fades the two frames with no motion search, so it costs almost nothing and can never tear - the trade-off is ghosting on fast motion (default, and often the nicest look for animated content and video); Built-in optical flow: bundled, no DLL, crispest edges but can tear on fast animation. Once an engine is picked, only the matching group below matters."));
+
+        // ---- 三种方案的设置分块摆放：每块一条小标题、块与块之间留空，不相关的项不再平铺混在一起 ----
+        right.AddGroupHead(sFg,
+            Lang.T("① 小黄鸭·需自备 DLL", "① Lossless Scaling - bring your DLL"),
+            Lang.T("只有「补帧方案」选了小黄鸭才用下面两项；Lossless.dll 在 Lossless Scaling 安装目录里，程序不附带。",
+                   "The two rows below apply only when the engine above is Lossless Scaling; Lossless.dll comes with a Lossless Scaling installation and is not bundled."));
         // 小黄鸭档位：performance 换廉价着色器变体 + 中间图减半，更省显卡也更跟手（仅对小黄鸭生效）
         string[] fgQualItems =
         {
             Lang.T("画质档（运动更稳）", "Quality (steadier motion)"),
             Lang.T("性能档（更省显卡、更跟手）", "Performance (lighter, snappier)"),
         };
-        right.AddExtraCombo(sFg, Lang.T("小黄鸭档位", "Lossless tier"), fgQualItems,
+        right.AddExtraCombo(sFg, Lang.T("档位", "Tier"), fgQualItems,
             main.LsfgPerformance ? 1 : 0, i => main.SetLsfgPerformance(i == 1),
-            Lang.T("「性能」档换用更便宜的着色器并把中间图数量减半，显卡占用和补帧新增的延迟都会降下来；快速运动时画面破碎会比「画质」档多一点。默认最低风险最高画质「画质」档。只对小黄鸭方案有效，内置档不受影响；觉得延迟大或显卡吃紧再选性能档。",
+            Lang.T("「性能」档换用更便宜的着色器并把中间图数量减半，显卡占用和补帧新增的延迟都会降下来；快速运动时画面破碎会比「画质」档多一点。默认最低风险最高画质「画质」档。只对小黄鸭方案有效，其他两档不受影响；觉得延迟大或显卡吃紧再选性能档。",
                    "Performance uses cheaper shader variants and halves the intermediate buffers, cutting GPU load and the latency frame generation adds, at the cost of slightly more break-up in fast motion. Default is Quality (highest quality). Only affects the Lossless engine - pick Performance when latency or GPU load matters."));
-        // 导入小黄鸭 DLL：放在方案选择下面，一眼能看到
+        // 导入小黄鸭 DLL：紧跟在档位后面，选到这一组就能看见
         var dllBtn = Theme.MakeButton(Lang.T("导入 Lossless.dll…", "Import Lossless.dll…"), 170);
         dllBtn.Click += (_, _) => main.PickLsfgDll(this);
-        right.AddActionRow(sFg, Lang.T("小黄鸭 DLL", "Lossless.dll"), dllBtn,
+        right.AddActionRow(sFg, Lang.T("DLL 文件", "DLL file"), dllBtn,
             Lang.T("点按钮导入你自己电脑上 Lossless Scaling（小黄鸭）安装目录里的 Lossless.dll；导入后会自动把方案切到小黄鸭。留空时程序也会自动在程序目录和开发目录里找。",
                    "Click to import the Lossless.dll from your own Lossless Scaling installation; importing also switches the engine to Lossless Scaling. When empty the app looks in its own folder and the DEV folder."));
+
+        right.AddGroupHead(sFg,
+            Lang.T("② 帧混合（默认）· 无专属项", "② Frame blend (default) - no options"),
+            Lang.T("它只把前后两帧淡入淡出，不算运动，所以没有画质档位可调，用下面「通用」里的帧率设置就行。",
+                   "It only cross-fades the two frames, so there is nothing to tune here - the shared frame-rate settings below are enough."));
+
+        right.AddGroupHead(sFg,
+            Lang.T("③ 内置光流·不用 DLL", "③ Built-in optical flow - no DLL needed"),
+            Lang.T("只有「补帧方案」选了内置光流才用下面这项；程序自己算运动矢量，不需要任何外部文件。",
+                   "The row below applies only when the engine above is built-in optical flow; it computes motion itself and needs no external files."));
+        // 内置方案的光流精度：格子越小马赛克越细，但计算量涨得多（仅对内置生效，小黄鸭档改了也没影响）
+        string[] fgFlowItems =
+        {
+            Lang.T("标准（更省显卡）", "Standard (lighter)"),
+            Lang.T("精细（更细腻，更吃显卡）", "Fine (sharper, heavier)"),
+        };
+        right.AddExtraCombo(sFg, Lang.T("光流精度", "Flow precision"), fgFlowItems,
+            main.LsfgFlowScale == 2 ? 1 : 0, i => main.SetLsfgFlowScale(i == 1 ? 2 : 4),
+            Lang.T("内置补帧把画面切成小格子逐格估计运动，格子太大会看出马赛克状的方块。「精细」把格子边长减半，方块更不明显，快速运动也更准（约多花 6 倍显卡）；默认最高画质「精细」。两个档位都已经做了矢量平滑（中值滤波 + 高斯平滑 + 双线性过渡）与双向流置信度回退。",
+                   "Built-in frame gen estimates motion per small cell; big cells show a blocky mosaic. Fine halves the cell size - much less visible blocking and better motion, at roughly 6x the GPU cost; default is Fine (highest quality). Both modes use vector smoothing (median + gaussian + bilinear) and bidirectional confidence fallback."));
+
+        right.AddGroupHead(sFg,
+            Lang.T("通用 · 三种方案都生效", "Shared - all three engines"),
+            Lang.T("不管选哪个补帧方案，补到多少帧都由这两项决定。",
+                   "Whichever engine you pick, these two decide how many frames come out."));
         string[] fpsItems =
         {
             Lang.T("无上限（按倍率）", "Unlimited (by multiplier)"),
@@ -96,7 +119,7 @@ internal sealed class PictureAdvancedDialog : SettingsForm
                 fgCheck.Checked = main.LsfgEnabled;
                 fgSync = false;
             }
-            int wantMode = main.LsfgMode == "builtin" ? 1 : main.LsfgMode == "blend" ? 2 : 0;
+            int wantMode = FgIndex(main.LsfgMode);
             if (fgModeCombo.SelectedIndex != wantMode)
             {
                 fgSync = true;

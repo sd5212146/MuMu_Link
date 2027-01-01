@@ -111,6 +111,9 @@ public sealed class MainForm : Form
         Load += (_, _) => RefreshDevices();
         Shown += async (_, _) =>
         {
+            // 开发自检：--dlg=picture|other 启动就把对应弹窗顶上来，方便没人在屏幕上点菜单时也能核对界面
+            if (_cli.Dialog == "picture") OpenPictureAdvancedDialog();
+            else if (_cli.Dialog == "other") OpenOtherSettingsDialog();
             if (!string.IsNullOrEmpty(_cli.SwitchTarget))
             {
                 await ConnectSwitchAsync(_cli.SwitchTarget!);
@@ -661,8 +664,8 @@ public sealed class MainForm : Form
         _miLsfg = Item(Lang.T("帧生成（补帧 2x）", "Frame generation (2x)"), (_, _) => ToggleLsfg());
         _miLsfg.Checked = _cfg.LsfgEnabled;
         _miLsfg.ToolTipText = Lang.T(
-            "在电脑上把两张画面之间插上中间帧，30~40 帧的游戏能顺到 60~80 帧（需自备正版 Lossless.dll，即「小黄鸭」Lossless Scaling；开启后延迟会稍微增加一点）",
-            "Generates in-between frames on the PC so 30-40 fps games look like 60-80 fps (needs your own Lossless.dll from Lossless Scaling; adds a little latency)");
+            "在电脑上把两张画面之间插上中间帧，30~40 帧的游戏能顺到 60~80 帧（开启后延迟会稍微增加一点）。默认用「帧混合」（不装任何东西、不会破面）；想用画质最好的「小黄鸭」要自备正版 Lossless Scaling 里的 Lossless.dll（程序不附带）",
+            "Generates in-between frames on the PC so 30-40 fps games look like 60-80 fps (adds a little latency). The default engine is Frame blend - nothing to install and it can never tear; for the crispest engine (Lossless Scaling) bring your own Lossless.dll, which is not bundled");
         root.DropDownItems.Add(_miLsfg);
 
         // 超分辨率（FSR 1.0）：默认关，视口比源大时把低分辨率画面自适应放大到窗口，代替普通拉伸；「画质优先」一键设置会打开
@@ -1164,7 +1167,7 @@ public sealed class MainForm : Form
     internal bool LsfgEnabled => _cfg.LsfgEnabled;
     internal int LsfgTargetFps => _cfg.LsfgTargetFps;
     internal int LsfgGeneratedFrames => _cfg.LsfgGeneratedFrames;
-    /// <summary>补帧方案："lossless"=小黄鸭（Lossless.dll）/ "builtin"=内置光流 / "blend"=帧混合。</summary>
+    /// <summary>补帧方案："lossless"=小黄鸭（Lossless.dll）/ "blend"=帧混合（默认）/ "builtin"=内置光流。</summary>
     internal string LsfgMode => _cfg.LsfgMode is "builtin" or "blend" ? _cfg.LsfgMode : "lossless";
     /// <summary>内置补帧光流精度：4=标准，2=精细（只影响「内置」方案）。</summary>
     internal int LsfgFlowScale => _cfg.LsfgFlowScale == 2 ? 2 : 4;
@@ -1360,8 +1363,8 @@ public sealed class MainForm : Form
         {
             string? dll = ResolveLsfgDllPath();
             if (dll == null)
-                return (Lang.T("已勾选，但找不到 Lossless.dll（小黄鸭）：点下面「选择…」或方案改用「内置」",
-                                "On, but Lossless.dll (Lossless Scaling) not found: use Browse… below or switch the engine to Built-in"),
+                return (Lang.T("已勾选，但找不到 Lossless.dll（小黄鸭）：点下面「导入…」，或把方案改成「帧混合」/「内置光流」（都不用 DLL）",
+                                "On, but Lossless.dll (Lossless Scaling) not found: use Browse… below, or switch the engine to Frame blend / Built-in flow (neither needs a DLL)"),
                         System.Drawing.Color.FromArgb(235, 175, 80));
             file = Path.GetFileName(dll) + (LsfgPerformance
                 ? Lang.T("（性能档）", " (perf)")
@@ -1378,8 +1381,8 @@ public sealed class MainForm : Form
                         System.Drawing.Color.FromArgb(235, 110, 110));
             return (Lang.T($"已开启，正在准备 {file} · {mode}…", $"Starting with {file} · {mode}…"), Theme.TextDim);
         }
-        return (Lang.T($"已开启（连接后生效）· 将使用 {file} · {mode}",
-                        $"On (applies when connected) · will use {file} · {mode}"), Theme.TextDim);
+        return (Lang.T($"已开启（连上后生效）· {file} · {mode}",
+                        $"On (applies when connected) · {file} · {mode}"), Theme.TextDim);
     }
 
     /// <summary>把 PC 手柄直通和键盘当手柄（含布局与键位表）同步到当前会话；没连接时只记设置。</summary>
