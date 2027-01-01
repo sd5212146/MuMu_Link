@@ -12,7 +12,7 @@
 
 > **Download & run (all-in-one package)**: get `MuMuLink-v0.7.2-win-x64.zip` from [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest). Unzip it anywhere and double-click `MuMuLink.exe` — no .NET install, no adb setup needed.
 >
-> **Android receiver (separate project)**: the TV-side app that mirrors your handheld to an Android TV / portable screen now lives in its own repo, [MuMuLink-Receiver](https://github.com/sd5212146/MuMuLink-Receiver) — grab `MuMuLink-Receiver.apk` from its Releases (FSR upscaling + frame interpolation + HUD, bilingual, with a built-in offline how-to page; no PC required on the TV).
+> **Android receiver (separate project)**: the TV-side app that mirrors your handheld to an Android TV / portable screen now lives in its own repo, [MuMuLink-Receiver](https://github.com/sd5212146/MuMuLink-Receiver) — grab `MuMuLink-Receiver.apk` from its Releases (FSR upscaling + frame interpolation + HUD, bilingual, with a built-in offline how-to page; no PC required on the TV; see "Shot on a real desk" below for a photo of both screens side by side).
 >
 > **Frame generation plugin (separate ZIP)**: the `MuMuLink-LSFG-Lossless-3.2.2.zip` asset on the same page contains the frame-interpolation shader DLL (`Lossless.dll`) the app currently uses. If you want the "Frame generation → Lossless (DLL)" mode, unzip it next to `MuMuLink.exe` (or into `runtime\`) and the app will detect it automatically. You don't need it if you don't use frame generation.
 >
@@ -40,6 +40,23 @@
     <td align="center"><sub>Diablo II: Resurrected — captured from the app window</sub></td>
   </tr>
 </table>
+
+### Shot on a real desk (phone photos, not renders)
+
+<table>
+  <tr>
+    <td width="62%"><img src="docs/img/real-trio.jpg" alt="Handheld + PC + second screen"></td>
+    <td width="38%"><img src="docs/img/real-switch.jpg" alt="Nintendo Switch streamed to PC"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>One handheld mirrored to the <b>PC</b> and to a <b>second screen</b> (Android receiver app) at the same time</sub></td>
+    <td align="center"><sub>Modded Nintendo Switch (SysDVR) streamed to the PC</sub></td>
+  </tr>
+</table>
+
+<img src="docs/img/real-flow.jpg" width="760" alt="Frame generation in use">
+
+<p align="center"><sub>▲ Frame generation ("Lossless") switched on: the status strip in the bottom-right corner reports frame rate / pipeline latency / resolution, while the handheld keeps showing its own picture</sub></p>
 
 <img src="docs/img/01-window.jpg" width="760" alt="MuMuLink main window">
 

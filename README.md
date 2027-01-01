@@ -12,7 +12,7 @@
 
 > **直接下载即用（傻瓜包）**：[Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 里的 `MuMuLink-v0.7.2-win-x64.zip`，解压后双击 `MuMuLink.exe` 即可，不用装 .NET、不用装 adb。
 >
-> **安卓接收端（单独项目）**：把掌机画面投到安卓电视 / 便携屏的接收端 App，已拆到独立仓库 [MuMuLink-Receiver](https://github.com/sd5212146/MuMuLink-Receiver)，Release 页可直接下 `MuMuLink-Receiver.apk`（超分 FSR + 插帧 + HUD + 双语，App 内自带中英「使用说明」页，电视端不用装电脑）。
+> **安卓接收端（单独项目）**：把掌机画面投到安卓电视 / 便携屏的接收端 App，已拆到独立仓库 [MuMuLink-Receiver](https://github.com/sd5212146/MuMuLink-Receiver)，Release 页可直接下 `MuMuLink-Receiver.apk`（超分 FSR + 插帧 + HUD + 双语，App 内自带中英「使用说明」页，电视端不用装电脑；两台屏同框的实拍见下方「真机实拍」）。
 >
 > **帧生成插件（单独 ZIP）**：同页附件 `MuMuLink-LSFG-Lossless-3.2.2.zip` 是程序当前用到的补帧着色器 DLL（`Lossless.dll`）；想用「帧生成 → 小黄鸭」方案时把它解压到 `MuMuLink.exe` 旁边（或 `runtime\` 里）即可，程序会自动识别。不需要补帧可不下载。
 >
@@ -42,6 +42,23 @@
     <td align="center"><sub>《暗黑破坏神 II：重制版》—— 程序窗口实拍</sub></td>
   </tr>
 </table>
+
+### 真机实拍（手机随手拍的桌面场景，不是渲染图）
+
+<table>
+  <tr>
+    <td width="62%"><img src="docs/img/real-trio.jpg" alt="掌机 + 电脑 + 第二块屏实拍"></td>
+    <td width="38%"><img src="docs/img/real-switch.jpg" alt="Switch 投屏实拍"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>一台掌机同时投到 <b>电脑</b> 和 <b>第二块屏</b>（安卓接收端 App）</sub></td>
+    <td align="center"><sub>破解版 Switch（SysDVR）投到电脑</sub></td>
+  </tr>
+</table>
+
+<img src="docs/img/real-flow.jpg" width="760" alt="补帧实拍">
+
+<p align="center"><sub>▲ 开着「小黄鸭」补帧实拍：窗口右下角状态条直接给出帧率 / 管线延迟 / 分辨率，掌机自己的屏幕照常显示</sub></p>
 
 <img src="docs/img/01-window.jpg" width="760" alt="MuMuLink 主窗口">
 
