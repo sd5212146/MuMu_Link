@@ -19,6 +19,8 @@ public sealed class CliOptions
     /// <summary>投屏屏幕覆盖：auto（跟着亮屏走）或固定 display id（"0" 主屏 / "1" 副屏）；只本次生效，不落盘。</summary>
     public string? ScreenTarget { get; private set; }
     public int SelfTestSeconds { get; private set; } = 20;
+    /// <summary>--cast：本次启动直接开启「投送到安卓设备」转播（不写入配置，测试/自动化用）。</summary>
+    public bool Cast { get; private set; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -44,6 +46,7 @@ public sealed class CliOptions
                 case "switch": if (val.Length > 0) { o.SwitchTarget = val; o.AutoConnect = true; } break;
                 case "profile": o.Profile = val; break;
                 case "screen": case "display": if (val.Length > 0) o.ScreenTarget = val; break;
+                case "cast": o.Cast = true; break;
                 case "seconds": if (int.TryParse(val, out int s)) o.SelfTestSeconds = Math.Clamp(s, 5, 600); break;
             }
         }

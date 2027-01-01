@@ -2,8 +2,8 @@ using System.Drawing.Drawing2D;
 
 namespace MuMuLink.App;
 
-/// <summary>安卓图文指导：有线（USB）或无线（Wi-Fi）。</summary>
-internal enum AndroidGuideMode { Wired, Wireless }
+/// <summary>安卓图文指导：有线（USB）或连接安卓 TV（先给掌机初始化无线调试）。</summary>
+internal enum AndroidGuideMode { Wired, Tv }
 
 /// <summary>
 /// 安卓掌机图文教程本体（内嵌在「有线/无线连接」弹窗上半部分）：
@@ -52,38 +52,44 @@ internal sealed class AndroidGuideView : Panel
             "Next time just choose Connect → Connect via USB and pick the device — no need to read this again."),
     };
 
-    private static readonly Step[] WirelessSteps =
+    private static readonly Step[] TvSteps =
     {
         new(GuideArtKind.UsbCable,
-            "第一次先插一下数据线", "Plug in the USB cable the first time",
-            "无线要先「开通」一次，最省事的办法是插着线让程序自动开通。\n开通之后，只要掌机不重启，拔了线也能无线连。",
-            "Wi-Fi has to be enabled once; the easiest way is to keep the cable plugged in and let the app do it.\nAfter that you can unplug — it keeps working until the device restarts.",
-            "已经开通过、掌机也没重启？直接跳到后面，不用插线。",
-            "Already enabled and the device hasn't restarted? Skip ahead — no cable needed."),
+            "先用电脑帮掌机开一次无线调试", "Enable wireless debugging once via the PC",
+            "拿一根能传数据的数据线，把掌机插到电脑上。\n点下面的「用数据线开通无线调试」，成功后拔掉数据线：掌机会一直开着无线调试，直到掌机重启。",
+            "Plug the device into this PC with a data cable (not a charge-only one).\nClick \"Enable wireless debugging over USB\" below, then unplug: the device keeps wireless debugging on until it restarts.",
+            "没有电脑？在掌机上打开 设置 → 开发者选项 → 无线调试 / 无线 ADB 开关（各品牌名字不一样）。",
+            "No PC? Open Settings → Developer options → Wireless debugging on the device instead (the name differs per brand)."),
         new(GuideArtKind.DevOptions,
             "打开「开发者选项 → USB 调试」", "Open Developer options → USB debugging",
-            "① 设置 → 关于本机 → 连点「版本号」7 下；\n② 打开「开发者选项 → USB 调试」（无线开通也依赖它）。",
-            "1) Settings → About device → tap \"Build number\" 7 times;\n2) Enable Developer options → USB debugging (enabling Wi-Fi relies on it too).",
-            "Android 11+ 也可以只用「无线调试」，但每次配对较麻烦；插线开通更省心。",
-            "On Android 11+ you can use Wireless debugging alone, but pairing each time is fiddly; enabling via cable is easier."),
+            "① 设置 → 关于本机 → 连点「版本号」7 下；\n② 回设置打开「开发者选项 → USB 调试」（开通无线调试也要靠它）。",
+            "1) Settings → About device → tap \"Build number\" 7 times;\n2) Back in Settings, open Developer options → USB debugging (enabling wireless debugging relies on it).",
+            "不同菜单位置略有差别，找不到就在设置顶部的搜索框里搜「USB 调试」。",
+            "Menus differ a bit per brand — if you can't find it, search \"USB debugging\" in the search box at the top of Settings."),
         new(GuideArtKind.WirelessDebug,
-            "掌机和电脑连同一个 Wi-Fi", "Put the device and the PC on the same Wi-Fi",
-            "掌机和电脑要连同一个路由器（掌机用 5G Wi-Fi 更稳）。\n开通后掌机屏上会显示一个「IP:端口」，端口每次重连会变。",
-            "Both must join the same router (5 GHz is steadier for the device).\nAfter enabling, the device shows an \"IP:port\"; the port changes on each reconnect.",
-            "电脑别开 VPN；路由器别开「访客网络 / 客户端隔离」，否则两台设备互相看不到。",
-            "Turn off any VPN on the PC; don't use guest network or client isolation on the router, or the two devices can't see each other."),
-        new(GuideArtKind.PcConnectGeneric,
-            "选设备或填地址，点「连接」", "Pick a device or type the address, then Connect",
-            "弹窗下半部分会列出能无线连的掌机；选中点「连接」。\n没搜到也可以手动填「IP:端口」。",
-            "The lower half lists devices that can connect over Wi-Fi; select one and click Connect.\nIf nothing is found you can type an \"IP:port\" manually.",
-            "想最省事就点「用数据线开通并连接」，程序会自动做完开通+搜索+连接。",
-            "Easiest: click \"Enable over USB and connect\" and the app does enabling + discovery + connecting for you."),
+            "电视和掌机连同一个 Wi-Fi", "Put the TV and the device on the same Wi-Fi",
+            "电视上的 MuMuLink 接收端 App 要和掌机连同一个路由器（掌机用 5G Wi-Fi 更稳）。\n开通完会看到掌机地址，一般长这样：192.168.0.x。",
+            "The MuMuLink Receiver app on the TV and the device must join the same router (5 GHz is steadier for the device).\nAfter enabling you'll see the device address, usually 192.168.0.x.",
+            "电脑别开 VPN；路由器别开「访客网络 / 客户端隔离」，否则电视找不到掌机。",
+            "Don't use a VPN on the PC; avoid guest network / client isolation on the router, or the TV can't find the device."),
+        new(GuideArtKind.TvPick,
+            "电视上打开 MuMuLink 接收端，点一下掌机", "Open MuMuLink Receiver on the TV and tap the device",
+            "电视装好「MuMuLink 接收端」App 并打开：列表每 4 秒自动刷新，出现 192.168.0.x 就是掌机。\n用遥控器或鼠标点一下选中，再点右下角「连接」。",
+            "Install and open the MuMuLink Receiver app on the TV: the list refreshes every 4 seconds and shows the device as 192.168.0.x.\nSelect it with the remote or mouse, then click Connect at bottom right.",
+            "一直没出现？在电视的「掌机地址」里照着电脑显示的地址填好（前两段已填 192.168），再点「连接」。",
+            "Never shows up? Fill the address shown on the PC into the TV's \"device address\" boxes (192.168 are pre-filled), then click Connect."),
+        new(GuideArtKind.AllowUsbDebug,
+            "电视第一次连接时，在掌机上点「允许」", "Tap Allow on the device the first time the TV connects",
+            "掌机会弹出「允许 USB 调试吗？」：先勾上「一律允许使用这台计算机」，再点「允许」。以后自动记住，不用再点。",
+            "The device shows \"Allow USB debugging?\".\nTick \"Always allow from this computer\", then tap Allow. It is remembered afterwards.",
+            "没弹窗？看看掌机是不是锁屏了；或到 开发者选项 → 撤销 USB 调试授权 后重新连一次。",
+            "No prompt? Check whether the device is locked; or revoke USB debugging authorisations in Developer options and connect again."),
         new(GuideArtKind.AndroidConnected,
-            "连上了", "Connected",
-            "看到画面就可以拔线了，之后不重启都能无线连。\n鼠标键盘直接操作掌机，F11 进全屏。",
-            "Once the picture shows you can unplug the cable — it keeps working over Wi-Fi until the device restarts.\nMouse and keyboard drive the device; press F11 for fullscreen.",
-            "下次直接点「连接 → 无线连接」，会用上次记住的地址自动连。",
-            "Next time choose Connect → Connect over Wi-Fi; it reuses the last address automatically."),
+            "开始游玩", "Start playing",
+            "掌机的画面和声音就到电视上了，以后不用电脑也不用数据线。\n在电视上点一下屏幕或按遥控器 OK 可以显示 / 隐藏性能角标。",
+            "The device's picture and sound now show on the TV — no PC or cable needed any more.\nClick the screen or press OK on the remote to toggle the stats overlay.",
+            "掌机重启后无线调试会关掉：到时用电脑再点一次「用数据线开通无线调试」就行。",
+            "After a device restart wireless debugging turns off: plug in once and click \"Enable wireless debugging over USB\" again."),
     };
 
     public const int ContentW = 852;
@@ -118,13 +124,20 @@ internal sealed class AndroidGuideView : Panel
     public AndroidGuideView(AndroidGuideMode mode, string? doneText = null)
     {
         _doneText = doneText;
-        _steps = mode == AndroidGuideMode.Wired ? WiredSteps : WirelessSteps;
+        bool tv = mode == AndroidGuideMode.Tv;
+        _steps = tv ? TvSteps : WiredSteps;
         BackColor = Theme.WindowBack;
         Font = Theme.UiFont;
 
         _titleFont = new Font(Theme.UiFont.FontFamily, 13.5f, FontStyle.Bold);
 
-        _rail = new StepRail { Width = ContentW, Total = _steps.Length, DeviceCount = DeviceStepCount, Location = new Point(0, 0) };
+        _rail = new StepRail
+        {
+            Width = ContentW, Total = _steps.Length, DeviceCount = 3, Location = new Point(0, 0),
+            Sides = tv ? new[] { true, true, false, false, true, false } : new[] { true, true, true, false, false },
+            SideTrue = T("掌机端", "On the device"),
+            SideFalse = tv ? T("电视端", "On the TV") : T("电脑端", "On the PC"),
+        };
         _bodyTop = _rail.Height + 8;
 
         string prevText = T("上一步", "Back");
@@ -246,6 +259,9 @@ internal sealed class AndroidGuideView : Panel
         public int Index;
         public int Total = 5;
         public int DeviceCount = 3;
+        public bool[]? Sides;          // 每一步归哪一边（true=掌机端，false=电脑端/电视端）
+        public string SideTrue = "";
+        public string SideFalse = "";
 
         public StepRail()
         {
@@ -262,8 +278,8 @@ internal sealed class AndroidGuideView : Panel
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Theme.ParentBack(this));
 
-            bool devSide = Index < DeviceCount;
-            string side = devSide ? Lang.T("掌机端", "On the device") : Lang.T("电脑端", "On the PC");
+            bool devSide = Sides != null && Index >= 0 && Index < Sides.Length ? Sides[Index] : Index < DeviceCount;
+            string side = devSide ? SideTrue : SideFalse;
             int pw = TextRenderer.MeasureText(side, Small).Width + 22;
             var pill = new Rectangle(0, (Height - 24) / 2, pw, 24);
             using (var p = Theme.RoundedPath(pill, 12))
@@ -295,7 +311,11 @@ internal sealed class AndroidGuideView : Panel
                     using var pen = new Pen(Theme.ButtonBorder, 1.5f);
                     g.DrawEllipse(pen, r);
                 }
-                x += d + (i == DeviceCount - 1 ? gap + 10 : gap);
+                bool curSide = Sides != null && i < Sides.Length ? Sides[i] : i < DeviceCount;
+                bool nextSide = i + 1 < Total
+                    ? (Sides != null && i + 1 < Sides.Length ? Sides[i + 1] : i + 1 < DeviceCount)
+                    : curSide;
+                x += d + (i + 1 < Total && curSide != nextSide ? gap + 10 : gap);
             }
 
             string stepTxt = Lang.F("第 {0} / {1} 步", "Step {0} of {1}", Index + 1, Total);

@@ -35,12 +35,14 @@ internal sealed class PictureAdvancedDialog : SettingsForm
         string[] fgModeItems =
         {
             Lang.T("小黄鸭（Lossless.dll）", "Lossless Scaling (Lossless.dll)"),
-            Lang.T("内置（不用小黄鸭）", "Built-in (no Lossless.dll)"),
+            Lang.T("内置光流（不用小黄鸭）", "Built-in optical flow (no Lossless.dll)"),
+            Lang.T("帧混合（最省、不会破面）", "Frame blend (cheapest, no tearing)"),
         };
         var fgModeCombo = right.AddExtraCombo(sFg, Lang.T("补帧方案", "Engine"), fgModeItems,
-            main.LsfgMode == "builtin" ? 1 : 0, i => { if (!fgSync) main.SetLsfgMode(i == 1 ? "builtin" : "lossless"); },
-            Lang.T("小黄鸭：执行你自备的 Lossless.dll，画质最好；内置：程序自带的光流补帧，不用装/找任何 DLL，画质略逊一点但开箱即用（NVIDIA / AMD / Intel 显卡都能跑）。",
-                   "Lossless Scaling: runs your own Lossless.dll for best quality; Built-in: bundled optical-flow frame gen, no DLL required, slightly lower quality, works on NVIDIA / AMD / Intel GPUs."));
+            main.LsfgMode == "builtin" ? 1 : main.LsfgMode == "blend" ? 2 : 0,
+            i => { if (!fgSync) main.SetLsfgMode(i switch { 1 => "builtin", 2 => "blend", _ => "lossless" }); },
+            Lang.T("小黄鸭：执行你自备的 Lossless.dll，画质最好；内置光流：程序自带，不用找任何 DLL，边缘最实但快速动画偶尔会破面；帧混合：只把前后两帧淡入淡出，不算运动，所以几乎不耗显卡、永远不会破面，代价是快动作有重影（动画类内容、大屏看片反而最耐看）。",
+                   "Lossless Scaling: runs your own Lossless.dll for best quality; Built-in optical flow: bundled, no DLL, crispest edges but can tear on fast animation; Frame blend: just cross-fades the two frames, no motion search, so it costs almost nothing and can never tear - the trade-off is ghosting on fast motion (often the nicest look for animated content and video)."));
         // 内置方案的光流精度：格子越小马赛克越细，但计算量涨得多（仅对内置生效，小黄鸭档改了也没影响）
         string[] fgFlowItems =
         {
@@ -94,7 +96,7 @@ internal sealed class PictureAdvancedDialog : SettingsForm
                 fgCheck.Checked = main.LsfgEnabled;
                 fgSync = false;
             }
-            int wantMode = main.LsfgMode == "builtin" ? 1 : 0;
+            int wantMode = main.LsfgMode == "builtin" ? 1 : main.LsfgMode == "blend" ? 2 : 0;
             if (fgModeCombo.SelectedIndex != wantMode)
             {
                 fgSync = true;

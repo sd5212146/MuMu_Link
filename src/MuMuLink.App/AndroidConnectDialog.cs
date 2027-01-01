@@ -3,43 +3,42 @@ using MuMuLink.Core.Adb;
 
 namespace MuMuLink.App;
 
-/// <summary>「有线/无线连接」弹窗的返回动作。</summary>
-internal enum AndroidConnectAction { WiredDevice, WirelessAddress, WirelessEnableViaUsb }
+/// <summary>「有线连接 / 连接安卓 TV」弹窗的返回动作。</summary>
+internal enum AndroidConnectAction { WiredDevice, TvEnableWireless }
 
 internal sealed class AndroidConnectResult
 {
     public AndroidConnectAction Action;
-    public AdbDevice? Device;      // 有线：选中的 USB 设备
-    public string? Host;           // 无线：要连接的地址
-    public int Port;
+    public AdbDevice? Device;      // 插着数据线的 USB 掌机
 }
 
 /// <summary>
-/// 「连接 → 有线连接 / 无线连接」弹窗：上半部分内嵌图文教程（AndroidGuideView），
-/// 下半部分是纯操作区——自动列出可选设备，选中后点「连接」；无线还能手填地址或用数据线一键开通。
+/// 「连接 → 有线连接 / 连接安卓 TV」弹窗：上半部分内嵌图文教程（AndroidGuideView），
+/// 下半部分列出插着数据线的掌机（USB）：有线模式选中后点「连接」直接投屏；
+/// TV 模式选中后点「用数据线开通无线调试」，由 MainForm 把掌机切成无线模式并记下地址，
+/// 电视上的「MuMuLink 接收端」App 自己在局域网里找它。
 /// 所有文字高度、控件坐标都按当前字体/DPI 实测动态排版（仿 SwitchConnectDialog）。
 /// </summary>
 internal static class AndroidConnectDialog
 {
-    private sealed record Row(string Label, AdbDevice? Device, string? Host, int Port);
+    private sealed record Row(string Label, AdbDevice? Device);
 
     private static int MeasureH(string text, Font font, int width) =>
         TextRenderer.MeasureText(text, font, new Size(Math.Max(48, width), 0),
             TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height;
 
     public static AndroidConnectResult? Show(IWin32Window owner, AndroidGuideMode mode,
-        Func<List<AdbDevice>> listDevices,
-        Func<List<AdbService>>? scanMdns,
-        string? initIp, int initPort)
+        Func<List<AdbDevice>> listDevices)
     {
         bool wired = mode == AndroidGuideMode.Wired;
         AndroidConnectResult? result = null;
         const int W = 900, padX = 24, barH = 54;
         int contentW = W - padX * 2; // 852
 
+        string titleText = wired ? Lang.T("有线连接", "Connect via USB") : Lang.T("连接安卓 TV", "Connect Android TV");
         var lblTitle = new Label
         {
-            Text = wired ? Lang.T("有线连接", "Connect via USB") : Lang.T("无线连接", "Connect over Wi-Fi"),
+            Text = titleText,
             Font = new Font(Theme.UiFont.FontFamily, 13.5f, FontStyle.Bold),
             ForeColor = Theme.Text,
             AutoSize = true,
@@ -51,27 +50,27 @@ internal static class AndroidConnectDialog
 
         var lblFound = new Label
         {
-            Text = wired ? Lang.T("插着的掌机", "Plugged-in devices") : Lang.T("可以无线连接的掌机", "Devices reachable over Wi-Fi"),
+            Text = wired
+                ? Lang.T("插着的掌机", "Plugged-in devices")
+                : Lang.T("用数据线插到电脑上的掌机", "Devices plugged into this PC (USB)"),
             Font = new Font(Theme.UiFont.FontFamily, 9f, FontStyle.Bold),
             ForeColor = Theme.Text,
             AutoSize = true,
             UseMnemonic = false,
         };
 
-        string txtSearching = wired
-            ? Lang.T("正在查找插着的掌机…", "Looking for plugged-in devices…")
-            : Lang.T("正在搜索局域网里的掌机…", "Searching for devices on the local network…");
+        string txtSearching = Lang.T("正在查找插着的掌机…", "Looking for plugged-in devices…");
         string txtSearchingShort = Lang.T("正在查找…", "Searching…");
         string txtFound = wired
             ? Lang.T("找到 {0} 台掌机，选中后点「连接」", "Found {0} device(s) — select one and click Connect")
-            : Lang.T("找到 {0} 个可连地址，选中后点「连接」", "Found {0} address(es) — select one and click Connect");
+            : Lang.T("找到 {0} 台掌机，选中后点「用数据线开通无线调试」", "Found {0} device(s) — select one and click \"Enable wireless debugging over USB\"");
         string txtNone = wired
             ? Lang.T(
                 "没找到掌机：对照上面的图文教程查一遍（数据线、开发者选项、USB 调试、弹窗点允许），弄好后点「刷新」。",
                 "No device found: check the guide above (data cable, Developer options, USB debugging, tap Allow), then click Refresh.")
             : Lang.T(
-                "没搜到无线设备：可以先点「用数据线开通并连接」（插线让程序自动开通+搜索+连接），或对照教程手动填「IP:端口」。",
-                "Nothing found over Wi-Fi: click \"Enable over USB and connect\" (plug in and let the app do everything), or type an \"IP:port\" per the guide.");
+                "没找到掌机：照上面第 1、2 步把数据线插好并打开「USB 调试」，掌机弹窗点「允许」，弄好后点「刷新」。",
+                "No device found: follow steps 1-2 above (plug in the cable, turn on USB debugging, tap Allow on the device), then click Refresh.");
 
         int statusH = Math.Max(MeasureH(txtSearching, Theme.UiFont, contentW), MeasureH(txtNone, Theme.UiFont, contentW));
         statusH = Math.Max(statusH, MeasureH(Lang.F(txtFound, txtFound, 9), Theme.UiFont, contentW)) + 4;
@@ -87,38 +86,14 @@ internal static class AndroidConnectDialog
             UseMnemonic = false,
         };
 
-        // ---- 无线：手填 IP:端口 行 ----
-        const string addrLabel = "IP:端口";
-        int lblIpW = wired ? 0 : TextRenderer.MeasureText(addrLabel, Theme.UiFont).Width;
-        var lblIp = new Label
-        {
-            Text = addrLabel,
-            Font = Theme.UiFont,
-            AutoSize = true,
-            ForeColor = Theme.TextDim,
-            UseMnemonic = false,
-            Visible = !wired,
-        };
-        var txtIp = new TextBox
-        {
-            Text = string.IsNullOrEmpty(initIp) ? "" : (initPort > 0 && initPort != 5555 ? $"{initIp}:{initPort}" : initIp),
-            PlaceholderText = Lang.T("例如 192.168.1.23:5555", "e.g. 192.168.1.23:5555"),
-            BackColor = Theme.FieldBack,
-            ForeColor = Theme.Text,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = Theme.UiFont,
-            Visible = !wired,
-        };
-
         string refreshText = Lang.T("刷新", "Refresh");
         int refreshW = Math.Max(88, TextRenderer.MeasureText(refreshText, Theme.UiFont).Width + 28);
         var refresh = Theme.MakeButton(refreshText, refreshW);
         refresh.DialogResult = DialogResult.None;
-        int rowH = wired ? 0 : Math.Max(txtIp.PreferredHeight, Math.Max(refresh.Height, lblIp.PreferredSize.Height));
 
         using var f = new Form
         {
-            Text = lblTitle.Text,
+            Text = titleText,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(W, 560),
@@ -140,39 +115,25 @@ internal static class AndroidConnectDialog
             e.Graphics.DrawLine(pen, 0, 0, bar.Width, 0);
         };
 
-        string cancelText = Lang.T("取消", "Cancel");
-        string connectText = Lang.T("连接", "Connect");
-        string enableText = Lang.T("用数据线开通并连接", "Enable over USB and connect");
+        string cancelText = wired ? Lang.T("取消", "Cancel") : Lang.T("关闭", "Close");
+        string primaryText = wired
+            ? Lang.T("连接", "Connect")
+            : Lang.T("用数据线开通无线调试", "Enable wireless debugging over USB");
         int cancelW = Math.Max(88, TextRenderer.MeasureText(cancelText, Theme.UiFont).Width + 30);
-        int connectW = Math.Max(96, TextRenderer.MeasureText(connectText, Theme.UiFont).Width + 30);
-        int enableW = Math.Max(150, TextRenderer.MeasureText(enableText, Theme.UiFont).Width + 30);
+        int primaryW = Math.Max(96, TextRenderer.MeasureText(primaryText, Theme.UiFont).Width + 36);
 
         var cancel = Theme.MakeButton(cancelText, cancelW);
         cancel.DialogResult = DialogResult.Cancel;
-        var connect = Theme.MakeButton(connectText, connectW, true);
-        connect.DialogResult = DialogResult.None;
-        Button? enable = null;
-        if (!wired)
-        {
-            enable = Theme.MakeButton(enableText, enableW);
-            enable.DialogResult = DialogResult.None;
-        }
+        var primary = Theme.MakeButton(primaryText, primaryW, true);
+        primary.DialogResult = DialogResult.None;
 
-        int btnY = (barH - connect.Height) / 2;
-        var barControls = new List<Control> { connect, cancel };
+        int btnY = (barH - primary.Height) / 2;
         cancel.Location = new Point(W - padX - cancelW, btnY);
-        connect.Location = new Point(cancel.Location.X - 10 - connectW, btnY);
-        if (enable != null)
-        {
-            enable.Location = new Point(connect.Location.X - 10 - enableW, btnY);
-            barControls.Add(enable);
-        }
-        bar.Controls.AddRange(barControls.ToArray());
+        primary.Location = new Point(cancel.Location.X - 10 - primaryW, btnY);
+        bar.Controls.AddRange(new Control[] { primary, cancel });
 
-        var ctlList = new List<Control> { lblTitle, guide, divider, lblFound, devList, status, refresh, bar };
-        if (!wired) { ctlList.Add(lblIp); ctlList.Add(txtIp); }
-        f.Controls.AddRange(ctlList.ToArray());
-        f.AcceptButton = connect;
+        f.Controls.AddRange(new Control[] { lblTitle, guide, divider, lblFound, devList, status, refresh, bar });
+        f.AcceptButton = primary;
         f.CancelButton = cancel;
         Theme.DarkTitleBar(f);
 
@@ -197,21 +158,8 @@ internal static class AndroidConnectDialog
             status.Location = new Point(padX, y);
             y += statusH + 10;
 
-            if (!wired)
-            {
-                int refreshX = W - padX - refreshW;
-                int ipX = padX + lblIpW + 10;
-                lblIp.Location = new Point(padX, y + (rowH - lblIp.PreferredSize.Height) / 2);
-                txtIp.Location = new Point(ipX, y + (rowH - txtIp.PreferredHeight) / 2);
-                txtIp.Width = Math.Max(140, refreshX - 10 - ipX);
-                refresh.Location = new Point(refreshX, y + (rowH - refresh.Height) / 2);
-                y += rowH + 18;
-            }
-            else
-            {
-                refresh.Location = new Point(W - padX - refreshW, y);
-                y += refresh.Height + 18;
-            }
+            refresh.Location = new Point(W - padX - refreshW, y);
+            y += refresh.Height + 18;
 
             bar.Location = new Point(0, y);
             f.ClientSize = new Size(W, y + barH);
@@ -220,12 +168,7 @@ internal static class AndroidConnectDialog
 
         void SetStatus(string text) { try { if (!f.IsDisposed) status.Text = text; } catch { } }
 
-        devList.Picked += row =>
-        {
-            if (f.IsDisposed) return;
-            if (row.Host != null) txtIp.Text = row.Port > 0 ? $"{row.Host}:{row.Port}" : row.Host;
-        };
-        devList.Activated += _ => TryConnect();
+        devList.Activated += _ => Act();
 
         bool AddRow(Row row)
         {
@@ -247,30 +190,9 @@ internal static class AndroidConnectDialog
                 var rows = new List<Row>();
                 List<AdbDevice> devs;
                 try { devs = listDevices(); } catch { devs = new List<AdbDevice>(); }
-                if (wired)
-                {
-                    foreach (var d in devs)
-                        if (d.State == "device" && d.IsUsb)
-                            rows.Add(new Row(d.ToString(), d, null, 0));
-                }
-                else
-                {
-                    foreach (var d in devs)
-                        if (d.State == "device" && !d.IsUsb)
-                        {
-                            int c = d.Serial.LastIndexOf(':');
-                            string host = c > 0 ? d.Serial[..c] : d.Serial;
-                            int port = c > 0 && int.TryParse(d.Serial[(c + 1)..], out int p) ? p : 5555;
-                            rows.Add(new Row($"{d.Model} ({d.Serial})", null, host, port));
-                        }
-                    if (scanMdns != null)
-                    {
-                        List<AdbService> svc;
-                        try { svc = scanMdns(); } catch { svc = new List<AdbService>(); }
-                        foreach (var s in svc)
-                            rows.Add(new Row($"{s.Label} ({s.Address})", null, s.Host, s.Port));
-                    }
-                }
+                foreach (var d in devs)
+                    if (d.State == "device" && d.IsUsb)
+                        rows.Add(new Row(d.ToString(), d));
                 try
                 {
                     f.BeginInvoke(() =>
@@ -284,67 +206,37 @@ internal static class AndroidConnectDialog
             });
         }
 
-        void TryConnect()
+        void Act()
         {
-            if (wired)
+            var sel = devList.Selected;
+            if (sel?.Device == null)
             {
-                var sel = devList.Selected;
-                if (sel?.Device == null)
+                if (devList.Items.Count == 1 && devList.Items[0].Device != null) sel = devList.Items[0];
+                else
                 {
-                    if (devList.Items.Count == 1 && devList.Items[0].Device != null) sel = devList.Items[0];
-                    else
-                    {
-                        Notice.Show(f, Lang.T("请先在列表里选中一台掌机，再点「连接」。\n没找到设备就对照上面的图文教程查一遍，然后点「刷新」。",
-                                             "Select a device in the list first, then click Connect.\nIf nothing is found, follow the guide above and click Refresh."),
-                            Lang.T("有线连接", "Connect via USB"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        return;
-                    }
+                    Notice.Show(f,
+                        wired
+                            ? Lang.T("请先在列表里选中一台掌机，再点「连接」。\n没找到设备就对照上面的图文教程查一遍，然后点「刷新」。",
+                                     "Select a device in the list first, then click Connect.\nIf nothing is found, follow the guide above and click Refresh.")
+                            : Lang.T("请先用数据线把掌机插到电脑上，列表里出现它并选中后，再点「用数据线开通无线调试」。\n没找到设备就对照上面的图文教程查一遍，然后点「刷新」。",
+                                     "Plug the device into this PC with a USB cable first; once it appears in the list, select it and click \"Enable wireless debugging over USB\".\nIf nothing is found, follow the guide above and click Refresh."),
+                        titleText, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
                 }
-                result = new AndroidConnectResult { Action = AndroidConnectAction.WiredDevice, Device = sel.Device };
-                f.DialogResult = DialogResult.OK;
-                return;
             }
-
-            // 无线：优先用列表选中项，其次解析输入框
-            var picked = devList.Selected;
-            if (picked != null && picked.Host != null)
+            result = new AndroidConnectResult
             {
-                result = new AndroidConnectResult { Action = AndroidConnectAction.WirelessAddress, Host = picked.Host, Port = picked.Port > 0 ? picked.Port : 5555 };
-                f.DialogResult = DialogResult.OK;
-                return;
-            }
-
-            string raw = txtIp.Text.Trim();
-            int colon = raw.LastIndexOf(':');
-            string host = raw; int port = initPort > 0 ? initPort : 5555;
-            if (colon > 0) { host = raw[..colon].Trim(); if (!int.TryParse(raw[(colon + 1)..], out port)) port = 5555; }
-            var parts = host.Split('.');
-            if (host.Length == 0 || parts.Length != 4 || !parts.All(x => byte.TryParse(x, out _)))
-            {
-                Notice.Show(f, Lang.T("地址不对。\n\n应该是四段数字，中间用点隔开，可带端口，例如 192.168.1.23:5555。\n（掌机「无线调试」页面上的「IP 地址与端口」就是它）",
-                                     "Invalid address.\n\nIt should be four numbers separated by dots, optionally with a port, e.g. 192.168.1.23:5555.\n(It's the \"IP address & port\" shown on the device's Wireless debugging page)"),
-                    Lang.T("无线连接", "Connect over Wi-Fi"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                txtIp.Focus();
-                return;
-            }
-            result = new AndroidConnectResult { Action = AndroidConnectAction.WirelessAddress, Host = host, Port = port };
+                Action = wired ? AndroidConnectAction.WiredDevice : AndroidConnectAction.TvEnableWireless,
+                Device = sel.Device,
+            };
             f.DialogResult = DialogResult.OK;
         }
 
-        connect.Click += (_, _) => TryConnect();
+        primary.Click += (_, _) => Act();
         refresh.Click += (_, _) => StartScan();
-        if (enable != null)
-        {
-            enable.Click += (_, _) =>
-            {
-                result = new AndroidConnectResult { Action = AndroidConnectAction.WirelessEnableViaUsb };
-                f.DialogResult = DialogResult.OK;
-            };
-        }
 
         f.KeyDown += (_, e) =>
         {
-            if (txtIp.Focused) return;
             if (e.KeyCode == Keys.Left) { guide.Prev(); e.Handled = true; }
             else if (e.KeyCode == Keys.Right) { guide.Next(); e.Handled = true; }
         };
@@ -355,10 +247,10 @@ internal static class AndroidConnectDialog
         return result;
     }
 
-    // 设备/地址列表见下方 RowList
+    // 设备列表见下方 RowList
 
     /// <summary>
-    /// 设备/地址列表：深色自绘，一行一条（绿点 + 文字），点一下选中，双击直接连接；
+    /// 设备列表：深色自绘，一行一条（绿点 + 文字），点一下选中，双击直接执行主按钮动作；
     /// 一条都没有时居中显示灰色占位（EmptyLabel）。和 SwitchConnectDialog.DeviceList 同风格。
     /// </summary>
     private sealed class RowList : Control
@@ -371,7 +263,6 @@ internal static class AndroidConnectDialog
         private int _top;                   // 第一个可见行的下标（滚动偏移）
         private string _empty = "";
 
-        public event Action<Row>? Picked;
         public event Action<Row>? Activated;
 
         public IReadOnlyList<Row> Items => _items;
@@ -399,11 +290,10 @@ internal static class AndroidConnectDialog
             foreach (var x in _items)
             {
                 if (x.Device != null && row.Device != null && x.Device.Serial == row.Device.Serial) return false;
-                if (x.Host != null && row.Host != null && x.Host == row.Host && x.Port == row.Port) return false;
             }
             _items.Add(row);
             ResizeToItems();
-            if (_selected < 0) { _selected = 0; Picked?.Invoke(row); }
+            if (_selected < 0) _selected = 0;
             Invalidate();
             return true;
         }
@@ -455,7 +345,6 @@ internal static class AndroidConnectDialog
                 _selected = idx;
                 EnsureVisible(idx);
                 Invalidate();
-                Picked?.Invoke(_items[idx]);
             }
         }
 

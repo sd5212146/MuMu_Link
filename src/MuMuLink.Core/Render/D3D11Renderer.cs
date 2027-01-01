@@ -427,18 +427,23 @@ public sealed class D3D11Renderer : IDisposable
         }
     }
 
-    /// <summary>补帧方案："lossless"=小黄鸭（执行用户自备的 Lossless.dll）/ "builtin"=内置光流补帧（不用任何 DLL）。</summary>
+    /// <summary>补帧方案："lossless"=小黄鸭（执行用户自备的 Lossless.dll）/ "builtin"=内置光流补帧（不用任何 DLL）/ "blend"=帧混合（不算运动，零开销、不会破面但有重影）。</summary>
     public string LsfgMode
     {
         get => _lsfgMode;
         set
         {
-            string v = value == "builtin" ? "builtin" : "lossless";
+            string v = value is "builtin" or "blend" ? value : "lossless";
             if (v == _lsfgMode) return;
             _lsfgMode = v;
             _lsfgInitFailed = false;
             _lsfgError = null;
-            Logger.I(v == "builtin" ? "补帧方案: 内置（不用小黄鸭）" : "补帧方案: 小黄鸭（Lossless.dll）");
+            Logger.I(v switch
+            {
+                "builtin" => "补帧方案: 内置光流（不用小黄鸭）",
+                "blend" => "补帧方案: 帧混合（不算运动）",
+                _ => "补帧方案: 小黄鸭（Lossless.dll）",
+            });
         }
     }
 
@@ -1021,7 +1026,7 @@ public sealed class D3D11Renderer : IDisposable
         if (!_lsfgEnabled || _lsfgInitFailed) return false;
         string mode = _lsfgMode;
         string? dll = _lsfgDllPath;
-        if (mode != "builtin" && (string.IsNullOrWhiteSpace(dll) || !File.Exists(dll)))
+        if (mode == "lossless" && (string.IsNullOrWhiteSpace(dll) || !File.Exists(dll)))
         {
             Logger.W("LSFG 补帧已开启但找不到 Lossless.dll: " + (dll ?? "(未设置)"));
             _lsfgInitFailed = true;
@@ -1029,12 +1034,12 @@ public sealed class D3D11Renderer : IDisposable
             return false;
         }
 
-        string? keyDll = mode == "builtin" ? null : dll;
+        string? keyDll = mode == "lossless" ? dll : null;
         int frames = _lsfgFrames;
-        // 光流精度只对内置方案有意义，小黄鸭模式下记 0，免得切方案时白重建一次
+        // 光流精度只对内置光流方案有意义，其他方案记 0，免得切方案时白重建一次
         int flow = mode == "builtin" ? _lsfgFlowScale : 0;
-        // 反之 performance 档只有小黄鸭实现（内置没这个变体）
-        bool perf = mode != "builtin" && _lsfgPerf;
+        // 反之 performance 档只有小黄鸭实现（其他方案没这个变体）
+        bool perf = mode == "lossless" && _lsfgPerf;
         if (_lsfg != null && _srcRgba != null && _lsfgW == w && _lsfgH == h &&
             _lsfgLoadedDll == keyDll && _lsfgLoadedFrames == frames && _lsfgLoadedMode == mode &&
             _lsfgLoadedFlow == flow && _lsfgLoadedPerf == perf)
@@ -1045,13 +1050,16 @@ public sealed class D3D11Renderer : IDisposable
             ReleaseLsfg();
             EnsureSrcRgba(w, h);
 
-            IFrameGenerator gen = mode == "builtin"
-                ? new BuiltInFrameGen(_device, _context, w, h, frames, flow)
-                : new LsfgGenerator(_device, _context, w, h, dll!, new LsfgOptions
+            IFrameGenerator gen = mode switch
+            {
+                "builtin" => new BuiltInFrameGen(_device, _context, w, h, frames, flow),
+                "blend" => new BlendFrameGen(_device, _context, w, h, frames),
+                _ => new LsfgGenerator(_device, _context, w, h, dll!, new LsfgOptions
                 {
                     GeneratedFrames = frames,
                     Quality = perf ? LsfgQuality.Performance : LsfgQuality.Quality,
-                });
+                }),
+            };
             var dests = new ID3D11ShaderResourceView[gen.GeneratedFrames];
             for (int i = 0; i < dests.Length; i++)
                 dests[i] = _device.CreateShaderResourceView(gen.GetGeneratedTexture(i));
@@ -1067,9 +1075,12 @@ public sealed class D3D11Renderer : IDisposable
             _lsfgLoadedPerf = perf;
             _lastLsfgFrameTs = 0;
             _lsfgError = null;
-            Logger.I(mode == "builtin"
-                ? $"内置补帧就绪: {w}x{h} x{frames + 1}（光流 + 插帧，不用小黄鸭）"
-                : $"LSFG 补帧就绪: {w}x{h} x{frames + 1} ({Path.GetFileName(dll!)}, {(perf ? "性能" : "画质")})");
+            Logger.I(mode switch
+            {
+                "builtin" => $"内置补帧就绪: {w}x{h} x{frames + 1}（光流 + 插帧，不用小黄鸭）",
+                "blend" => $"帧混合补帧就绪: {w}x{h} x{frames + 1}（不算运动，不会破面）",
+                _ => $"LSFG 补帧就绪: {w}x{h} x{frames + 1} ({Path.GetFileName(dll!)}, {(perf ? "性能" : "画质")})",
+            });
             return true;
         }
         catch (Exception e)

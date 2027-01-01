@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MuMuLink.Core.Adb;
+using MuMuLink.Core.Cast;
 using MuMuLink.Core.Input;
 using MuMuLink.Core.Media;
 using MuMuLink.Core.Render;
@@ -164,6 +165,8 @@ public sealed class LinkSession : IDisposable
     public ScrcpyClient Client { get; }
     public LinkStats Stats { get; } = new();
     public AudioPipeline Audio { get; } = new();
+    /// <summary>投送转播（PC → 安卓电视/便携屏）：由 MainForm 创建并挂上，转播开关由服务自身 Start/Stop 控制。</summary>
+    public CastRelay? Cast { get; set; }
     public LinkOptions Options { get; private set; } = new();
     public IntPtr RenderTarget { get; private set; }
 
@@ -202,6 +205,8 @@ public sealed class LinkSession : IDisposable
         Client.AudioPacket += OnAudioPacket;
         Client.SessionResized += OnSessionResized;
         Client.Stopped += r => Disconnected?.Invoke(r);
+        // 音频解码后的 PCM 旁路给转播服务（不占额外开销，开关在 CastRelay 内部）
+        Audio.CastTap += (data, len) => Cast?.OnPcm16(data, len);
     }
 
     public async Task StartAsync(string serial, LinkOptions options, IntPtr hwnd,
@@ -357,6 +362,9 @@ public sealed class LinkSession : IDisposable
         if (Volatile.Read(ref _acceptPackets) == 0) return;
         Stats.OnPacketReceived(len);
 
+        // 投送转播：原样转发原始包（不解码不重编），接收端自己用 MediaCodec 解
+        Cast?.OnVideoPacket(data, len, config, key, ActiveVideoCodecName, FrameWidth, FrameHeight, Options.MaxFps);
+
         var d = _decoder;
         if (d == null)
         {
@@ -484,7 +492,7 @@ public sealed class LinkSession : IDisposable
     {
         _lsfgEnabled = enabled;
         _lsfgDllPath = dllPath;
-        _lsfgMode = mode == "builtin" ? "builtin" : "lossless";
+        _lsfgMode = mode is "builtin" or "blend" ? mode : "lossless";
         _lsfgFrames = Math.Clamp(generatedFrames, 1, 3);
         _lsfgTargetFps = targetFps;
         _lsfgFlowScale = flowScale == 2 ? 2 : 4;
@@ -500,7 +508,7 @@ public sealed class LinkSession : IDisposable
         r.LsfgFlowScale = _lsfgFlowScale;
         r.LsfgPerformance = _lsfgPerf;
         r.LsfgDllPath = _lsfgDllPath;
-        r.LsfgEnabled = _lsfgEnabled && (_lsfgMode == "builtin" || !string.IsNullOrEmpty(_lsfgDllPath));
+        r.LsfgEnabled = _lsfgEnabled && (_lsfgMode != "lossless" || !string.IsNullOrEmpty(_lsfgDllPath));
     }
 
     /// <summary>小黄鸭补帧的 performance 档（仅对 Lossless 方案有效）：连接中改立即重建管线。</summary>
@@ -799,6 +807,7 @@ public sealed class LinkSession : IDisposable
     public void Stop()
     {
         Volatile.Write(ref _acceptPackets, 0);
+        try { Cast?.ResetStream(); } catch { }
         lock (_gpLock)
         {
             if (_gamepad != null)

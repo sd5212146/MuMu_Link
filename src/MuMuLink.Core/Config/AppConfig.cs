@@ -128,6 +128,9 @@ public sealed class AppConfig
     public bool AutoFitWindow { get; set; } = true;
     /// <summary>连接后自动熄灭掌机屏幕（默认打开）。可在「画面 → 熄灭掌机屏幕」切换。</summary>
     public bool ScreenOffOnConnect { get; set; } = true;
+    /// <summary>投送到安卓设备（局域网转播）：开启后电脑监听 TCP 27184 / UDP 27185，安卓电视/便携屏上的
+    /// MuMuLink 接收端 App 能自动发现并观看当前投屏画面和声音。默认关（不主动开端口）。</summary>
+    public bool CastRelayEnabled { get; set; }
 
     // 帧生成（补帧）：在电脑上生成中间帧（默认：关闭；内置光流方案 + 目标 60 帧 / 最高 2x）
     /// <summary>是否开启帧生成（默认关；「一键设置→画质优先」会打开）。补帧跑在 PC 的 D3D11 上，掌机只负责跑游戏和编码。</summary>

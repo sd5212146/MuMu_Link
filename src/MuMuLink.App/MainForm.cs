@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MuMuLink.Core.Adb;
+using MuMuLink.Core.Cast;
 using MuMuLink.Core.Config;
 using MuMuLink.Core.Input;
 using MuMuLink.Core.Link;
@@ -13,6 +14,8 @@ public sealed class MainForm : Form
 {
     private readonly AdbManager _adb;
     private readonly LinkSession _session;
+    // 投送转播（旧的 PC → 电视局域网转播已停用：电视上的接收端现在直接连掌机；对象仍挂在会话上做旁路，不启动）
+    private readonly CastRelay _cast = new();
     private AppConfig _cfg;
     private bool _resetting;   // 恢复初始设置中：关闭时跳过 SaveSettings，避免把旧配置写回去
     private readonly CliOptions _cli;
@@ -33,7 +36,7 @@ public sealed class MainForm : Form
 
     // 菜单项（需要动态改文字/勾选状态）
     private ToolStripMenuItem _miConnect = null!, _miDevices = null!, _miAudio = null!,
-                              _miWireless = null!, _miSwitch = null!, _miDisconnect = null!, _miScreenOff = null!, _miLsfg = null!, _miFsr = null!, _miHud = null!;
+                              _miSwitch = null!, _miDisconnect = null!, _miScreenOff = null!, _miLsfg = null!, _miFsr = null!, _miHud = null!, _miCast = null!;
     // 菜单条右侧的安卓三大金刚键
     private ToolStripButton _btnBack = null!, _btnHome = null!, _btnRecents = null!;
     private readonly Dictionary<ToolStripButton, string> _navGlyphs = new();
@@ -91,7 +94,7 @@ public sealed class MainForm : Form
         MainMenuStrip = null;
 
         _adb = new AdbManager(_cfg.AdbPath);
-        _session = new LinkSession(_adb, _cfg.ServerJarPath) { DecoderBackend = _cfg.DecoderBackend };
+        _session = new LinkSession(_adb, _cfg.ServerJarPath) { DecoderBackend = _cfg.DecoderBackend, Cast = _cast };
         _session.Disconnected += OnDisconnected;
         _session.SessionResized += OnSessionResized;
         // 窗口失焦时松开键盘手柄键，避免切出去后虚拟手柄卡键
@@ -154,12 +157,12 @@ public sealed class MainForm : Form
             "作者：Hua Miller / MuMu SD\n\n" +
             "把安卓掌机的画面和声音低延迟投到电脑，\n" +
             "并可用电脑的键盘、鼠标、手柄反向操作掌机。\n" +
-            "支持数据线与无线连接，无需 root。\n" +
+            "支持数据线和安卓 TV，无需 root。\n" +
             "另支持 Nintendo Switch（需装 SysDVR，只投游戏画面）。",
             "By Hua Miller / MuMu SD\n\n" +
             "Mirror your Android handheld's screen and audio to a PC with low latency,\n" +
             "and control it with your PC keyboard, mouse or gamepad.\n" +
-            "Works over USB or Wi-Fi. No root required.\n" +
+            "Works over USB and with Android TV. No root required.\n" +
             "Also mirrors a modded Nintendo Switch with SysDVR (game video only).");
         var measured = TextRenderer.MeasureText(bodyText, Theme.UiFont, new Size(contentW, 0),
                                                 TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
@@ -342,8 +345,8 @@ public sealed class MainForm : Form
     {
         var root = Top(Lang.T("连接", "Connect"));
 
-        // 四个动作各一个入口，用户不需要理解“设备列表/刷新/选设备”这些中间概念：
-        // 点有线就教他插线开调试，点无线就自动把整套开通做完，断开和环境检查各管各的。
+        // 每个动作一个入口，用户不需要理解“设备列表/刷新/选设备”这些中间概念：
+        // 有线=插线投到电脑；安卓 TV=插线给掌机开通无线调试后由电视 App 直连；Switch 各管各的。
         _miConnect = Item(Lang.T("有线连接", "Connect via USB"), async (_, _) => await ConnectWiredAsync());
         _miConnect.ShortcutKeys = Keys.F5;
         _miConnect.ToolTipText = Lang.T(
@@ -351,18 +354,19 @@ public sealed class MainForm : Form
             "Plug the device in with a USB cable. The first time, tap \"Allow USB debugging\" on the device.");
         root.DropDownItems.Add(_miConnect);
 
-        _miWireless = Item(Lang.T("无线连接", "Connect over Wi-Fi"), async (_, _) => await WirelessMenuClickAsync());
-        _miWireless.ToolTipText = Lang.T(
-            "不用线也能玩。第一次要插着线开通一下，以后只要掌机没重启就不用插了",
-            "Stream without a cable. Plug in once to enable it; no cable needed afterwards until the device restarts.");
-        root.DropDownItems.Add(_miWireless);
-
         // Nintendo Switch（破解版 + SysDVR，网络接收模式）：只投游戏画面 720p30 + 声音
         _miSwitch = Item(Lang.T("连接 Switch", "Connect Switch"), async (_, _) => await ConnectSwitchInteractiveAsync());
         _miSwitch.ToolTipText = Lang.T(
             "连 Nintendo Switch（破解版，已装 SysDVR 并设成「TCP 桥接」模式）：弹窗上半部分是图文教程，下半部分自动搜局域网或手动填 IP，只投游戏画面 720p30，带声音",
             "Connect a modded Nintendo Switch running SysDVR in TCP Bridge mode: the dialog shows an illustrated guide on top and searches the LAN (or takes a manual IP) below; game video only at 720p30, with audio");
         root.DropDownItems.Add(_miSwitch);
+
+        // 连接安卓 TV：弹窗里是 TV 连接图文教程 + 给掌机初始化无线调试（掌机直连，不需要电脑转播）
+        _miCast = Item(Lang.T("连接安卓 TV", "Connect Android TV"), async (_, _) => await ConnectAndroidTvAsync());
+        _miCast.ToolTipText = Lang.T(
+            "把掌机投到安卓电视 / 安卓便携屏：弹窗里有图文教程，还能插线一键帮掌机开通无线调试",
+            "Mirror the handheld to an Android TV / portable screen: the dialog has a step-by-step guide and can enable wireless debugging over USB");
+        root.DropDownItems.Add(_miCast);
 
         _miDisconnect = Item(Lang.T("断开连接", "Disconnect"), (_, _) => ConfirmDisconnect());
         _miDisconnect.Enabled = false;
@@ -392,8 +396,80 @@ public sealed class MainForm : Form
     private void ExitApp()
     {
         try { Disconnect(); } catch (Exception e) { Logger.W("退出前断开失败: " + e.Message); }
+        try { _cast.Stop(); } catch { }
         try { _adb.ShutdownOwnServer(); } catch { }
         Close();
+    }
+
+    // ---------------- 连接安卓 TV（电视上的接收端 App 直接连掌机） ----------------
+
+    /// <summary>
+    /// 「连接 → 连接安卓 TV」：弹窗上半部分是 TV 连接图文教程，下半部分是插着数据线的掌机。
+    /// 点「用数据线开通无线调试」就用 adb tcpip 5555 把掌机切成无线模式并记下地址，
+    /// 电视上的「MuMuLink 接收端」App 会自动发现同一 Wi-Fi 下开着 5555 的掌机（不需要电脑转播）。
+    /// </summary>
+    private async Task ConnectAndroidTvAsync()
+    {
+        var pick = AndroidConnectDialog.Show(this, AndroidGuideMode.Tv, () => _adb.ListDevices());
+        _video.Invalidate();   // 弹窗盖过画面区，关掉后主动重绘，恢复引导页按钮的命中矩形
+        if (pick == null) return;
+        if (pick.Action == AndroidConnectAction.TvEnableWireless && pick.Device != null)
+            await InitHandheldForTvAsync(pick.Device!);
+    }
+
+    /// <summary>插着数据线给掌机开通无线调试（tcpip 5555），只记地址、不在电脑上开投屏。</summary>
+    private async Task InitHandheldForTvAsync(AdbDevice dev)
+    {
+        // 电脑这边若正看着画面先断开：会话占着 adb 通道，tcpip 重启 adbd 会把画面掉
+        if (_connected) Disconnect();
+        string[] steps =
+        {
+            Lang.T("把掌机切成无线模式", "Switching the device to wireless mode"),
+            Lang.T("等待无线服务启动", "Waiting for the wireless service to start"),
+            Lang.T("读取掌机的 Wi-Fi 地址", "Reading the device's Wi-Fi address"),
+        };
+        BeginBusy(Lang.T("正在初始化掌机…", "Preparing the device…"),
+            Lang.F("正在把 {0} 切成无线模式…", "Switching {0} to wireless mode…", dev.Model),
+            Lang.T("只用这一次数据线；开通后拔线就行", "The cable is only needed this once; unplug afterwards"),
+            steps, 0);
+
+        var r = await Task.Run(() => _adb.TcpMode(dev.Serial, WirelessPort));
+        if (!r.Ok)
+        {
+            Logger.W("tcpip 失败：" + (r.StdOut + r.StdErr).Trim());
+            EndBusy();
+            ShowIdleHint();
+            Notice.Show(this,
+                Lang.T("开通无线调试失败。\n\n常见原因：\n・数据线没插好，或掌机锁屏了；\n・掌机没打开「开发者选项 → USB 调试」；\n・插线时掌机的「允许 USB 调试」弹窗没点「允许」。\n\n对照上面的图文教程查一遍，再点一次「用数据线开通无线调试」。",
+                         "Could not enable wireless debugging.\n\nMost common causes:\n- cable loose, or the device is locked;\n- USB debugging is off in Developer options;\n- the \"Allow USB debugging\" prompt on the device was not accepted.\n\nCheck the guide above, then click \"Enable wireless debugging over USB\" again."),
+                Lang.T("连接安卓 TV", "Connect Android TV"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        BusyStep(Lang.T("等待掌机无线服务启动…", "Waiting for the wireless service to start…"), 1,
+            note: Lang.T("大约 2~3 秒，请稍候", "Takes about 2-3 seconds"));
+        await Task.Delay(2500);      // adbd 重启要时间
+        BusyStep(Lang.T("正在读取掌机的 Wi-Fi 地址…", "Reading the device's Wi-Fi address…"), 2);
+        string? ip = await Task.Run(() => _adb.WifiIp(dev.Serial));
+        EndBusy();
+        ShowIdleHint();
+
+        if (string.IsNullOrEmpty(ip))
+        {
+            Notice.Show(this,
+                Lang.T("掌机已经开通无线调试，但没读到它的 Wi-Fi 地址。\n\n多半是掌机还没连 Wi-Fi：让掌机连上和电视同一个 Wi-Fi，然后在电视上打开「MuMuLink 接收端」等它出现在列表里。",
+                         "Wireless debugging is enabled, but the device's Wi-Fi address could not be read.\n\nThe device is probably not on Wi-Fi yet: join the same Wi-Fi as the TV, then open MuMuLink Receiver on the TV and wait for it to appear in the list."),
+                Lang.T("掌机已开通无线调试", "Wireless debugging enabled"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        _cfg.WifiIp = ip;
+        _cfg.WifiPort = WirelessPort;
+        _cfg.Save();
+        Notice.Show(this,
+            Lang.F("掌机已经开通无线调试（{0}:{1}）。\n\n现在可以拔掉数据线：\n・电视和掌机连同一个 Wi-Fi，在电视上打开「MuMuLink 接收端」App，列表里会出现这台掌机，点它就能连；\n・以后不用电脑也不用数据线（掌机重启后要再插线开通一次）。\n\n如果列表里一直没出现，在电视的地址格里照着上面的数字手动填。",
+                     "Wireless debugging is enabled ({0}:{1}).\n\nYou can unplug the cable now:\n- Put the TV and the device on the same Wi-Fi, open MuMuLink Receiver on the TV, then tap this device in the list to connect;\n- No PC or cable is needed afterwards (plug in again only after the device restarts).\n\nIf it never shows up, type the address above into the TV's address boxes."),
+            Lang.T("掌机已开通无线调试", "Wireless debugging enabled"), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     /// <summary>
@@ -411,58 +487,10 @@ public sealed class MainForm : Form
             return;
         }
 
-        var pick = AndroidConnectDialog.Show(this, AndroidGuideMode.Wired, () => _adb.ListDevices(), null, null, 0);
+        var pick = AndroidConnectDialog.Show(this, AndroidGuideMode.Wired, () => _adb.ListDevices());
         _video.Invalidate();   // 弹窗盖过画面区，关掉后主动重绘，恢复引导页按钮的命中矩形
         if (pick == null) { Status(Lang.T("未连接", "Not connected")); return; }
         if (pick.Action == AndroidConnectAction.WiredDevice && pick.Device != null) await ConnectVia(pick.Device);
-    }
-
-    /// <summary>
-    /// 无线连接菜单入口：先弹图文指导（上半图文、下半设备列表+按钮）。
-    /// “用数据线开通并连接”交给现成的一键流程 WirelessOneShotAsync；选列表/填地址则直接连这个地址。
-    /// </summary>
-    private async Task WirelessMenuClickAsync()
-    {
-        if (_connected && _switchMode)
-        {
-            StatusBad(Lang.T("当前连着 Switch（SysDVR）：无线连接是安卓掌机的功能；要连掌机请先点「连接 → 断开连接」",
-                             "Connected to a Switch (SysDVR): Connect over Wi-Fi is for Android devices; choose Connect → Disconnect first"));
-            return;
-        }
-        int port = _cfg.WifiPort > 0 ? _cfg.WifiPort : WirelessPort;
-        var pick = AndroidConnectDialog.Show(this, AndroidGuideMode.Wireless, () => _adb.ListDevices(), () => _adb.MdnsServices(), _cfg.WifiIp, port);
-        _video.Invalidate();   // 弹窗盖过画面区，关掉后主动重绘，恢复引导页按钮的命中矩形
-        if (pick == null) return;
-        if (pick.Action == AndroidConnectAction.WirelessEnableViaUsb)
-        {
-            await WirelessOneShotAsync();
-            return;
-        }
-        if (pick.Action == AndroidConnectAction.WirelessAddress && !string.IsNullOrEmpty(pick.Host))
-        {
-            if (_connected) Disconnect();
-            await ConnectWirelessAddressAsync(pick.Host!, pick.Port);
-        }
-    }
-
-    /// <summary>直接连一个无线地址（弹窗选/填的）；失败给提示。复用 TryWirelessAsync 的成功判定与会话建立。</summary>
-    private async Task ConnectWirelessAddressAsync(string host, int port)
-    {
-        string[] steps =
-        {
-            Lang.T("连接掌机", "Connecting to device"),
-            Lang.T("打开画面", "Opening the video stream"),
-        };
-        BeginBusy(Lang.T("正在用无线连接…", "Connecting over Wi-Fi…"),
-            Lang.F("正在连接 {0}:{1}…", "Connecting to {0}:{1}…", host, port), "", steps, 0);
-        bool ok = await TryWirelessAsync(host, port, connectStep: 0, openStep: 1);
-        if (ok) { EndBusy(); return; }
-        EndBusy();
-        ShowIdleHint();
-        Notice.Show(this,
-            Lang.F("连不上 {0}:{1}。\n\n最常见：掌机和电脑不在同一个 Wi-Fi；或掌机没开无线监听（可点「用数据线开通并连接」让程序自动开通）。",
-                   "Cannot connect to {0}:{1}.\n\nMost common: the device and PC are not on the same Wi-Fi, or wireless isn't enabled (use \"Enable over USB and connect\").", host, port),
-            Lang.T("无线连接", "Wi-Fi connection"), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private async Task<AdbDevice?> QueryUsbAsync()
@@ -507,7 +535,6 @@ public sealed class MainForm : Form
     {
         if (_connected) return;
         _miConnect.Enabled = false;
-        _miWireless.Enabled = false;
         _miSwitch.Enabled = false;
         bool ownBusy = !_video.Busy;
         if (ownBusy)
@@ -572,7 +599,6 @@ public sealed class MainForm : Form
         finally
         {
             _miConnect.Enabled = true;
-            _miWireless.Enabled = true;
             _miSwitch.Enabled = true;
         }
     }
@@ -1138,8 +1164,8 @@ public sealed class MainForm : Form
     internal bool LsfgEnabled => _cfg.LsfgEnabled;
     internal int LsfgTargetFps => _cfg.LsfgTargetFps;
     internal int LsfgGeneratedFrames => _cfg.LsfgGeneratedFrames;
-    /// <summary>补帧方案："lossless"=小黄鸭（Lossless.dll）/ "builtin"=内置光流（不用小黄鸭）。</summary>
-    internal string LsfgMode => _cfg.LsfgMode == "builtin" ? "builtin" : "lossless";
+    /// <summary>补帧方案："lossless"=小黄鸭（Lossless.dll）/ "builtin"=内置光流 / "blend"=帧混合。</summary>
+    internal string LsfgMode => _cfg.LsfgMode is "builtin" or "blend" ? _cfg.LsfgMode : "lossless";
     /// <summary>内置补帧光流精度：4=标准，2=精细（只影响「内置」方案）。</summary>
     internal int LsfgFlowScale => _cfg.LsfgFlowScale == 2 ? 2 : 4;
     /// <summary>小黄鸭档位：true=performance（更省显卡、延迟更低），只影响「小黄鸭」方案。</summary>
@@ -1148,7 +1174,7 @@ public sealed class MainForm : Form
     private void ApplyLsfgToSession()
     {
         string mode = LsfgMode;
-        _session.SetLsfg(_cfg.LsfgEnabled, mode == "builtin" ? null : ResolveLsfgDllPath(),
+        _session.SetLsfg(_cfg.LsfgEnabled, mode == "lossless" ? ResolveLsfgDllPath() : null,
             _cfg.LsfgGeneratedFrames, _cfg.LsfgTargetFps, mode, LsfgFlowScale);
         // 档位不在 SetLsfg 参数里（避免改一处要改很多调用点），单独透传一次
         _session.SetLsfgPerformance(LsfgPerformance);
@@ -1159,7 +1185,7 @@ public sealed class MainForm : Form
     internal void SetLsfgEnabled(bool on, IWin32Window? owner = null)
     {
         bool wasOn = _cfg.LsfgEnabled;
-        if (on && LsfgMode != "builtin")
+        if (on && LsfgMode == "lossless")
         {
             string? dll = ResolveLsfgDllPath();
             if (dll == null)
@@ -1259,19 +1285,30 @@ public sealed class MainForm : Form
             : Lang.T("已导入 Lossless.dll", "Lossless.dll imported"));
     }
 
-    /// <summary>切换补帧方案：小黄鸭（执行 Lossless.dll）与内置光流补帧（不用 DLL）。</summary>
+    /// <summary>切换补帧方案：小黄鸭（执行 Lossless.dll）、内置光流补帧（不用 DLL）、帧混合（不算运动）。</summary>
     internal void SetLsfgMode(string mode)
     {
-        mode = mode == "builtin" ? "builtin" : "lossless";
+        mode = mode is "builtin" or "blend" ? mode : "lossless";
         if (mode == LsfgMode) return;
         _cfg.LsfgMode = mode;
         _cfg.Save();
         SyncMenuChecks();
         ApplyLsfgToSession();
-        StatusOk(mode == "builtin"
-            ? Lang.T("补帧方案: 内置（不用小黄鸭）", "Frame gen engine: built-in (no Lossless.dll)")
-            : Lang.T("补帧方案: 小黄鸭（Lossless.dll）", "Frame gen engine: Lossless Scaling (Lossless.dll)"));
+        StatusOk(mode switch
+        {
+            "builtin" => Lang.T("补帧方案: 内置光流（不用小黄鸭）", "Frame gen engine: built-in optical flow"),
+            "blend" => Lang.T("补帧方案: 帧混合（最省、不会破面）", "Frame gen engine: frame blend (cheapest, no tearing)"),
+            _ => Lang.T("补帧方案: 小黄鸭（Lossless.dll）", "Frame gen engine: Lossless Scaling (Lossless.dll)"),
+        });
     }
+
+    /// <summary>当前补帧方案的短名（HUD / 状态栏用）。</summary>
+    private string EngineShortName() => LsfgMode switch
+    {
+        "builtin" => Lang.T("内置光流", "Flow"),
+        "blend" => Lang.T("帧混合", "Blend"),
+        _ => Lang.T("小黄鸭", "Lossless"),
+    };
 
     /// <summary>当前补帧模式：目标帧率优先，无目标时按倍率。</summary>
     private string LsfgModeText() => _cfg.LsfgTargetFps > 0
@@ -1308,14 +1345,16 @@ public sealed class MainForm : Form
     {
         if (!_cfg.LsfgEnabled)
             return (Lang.T("未开启", "Off"), Theme.TextDim);
-        bool builtin = LsfgMode == "builtin";
+        bool needDll = LsfgMode == "lossless";
         string mode = LsfgModeText();
         string file;
-        if (builtin)
+        if (!needDll)
         {
-            file = _cfg.LsfgFlowScale == 2
-                ? Lang.T("内置光流补帧（精细）", "built-in optical-flow frame gen (fine)")
-                : Lang.T("内置光流补帧", "built-in optical-flow frame gen");
+            file = LsfgMode == "blend"
+                ? Lang.T("帧混合（不算运动）", "frame blend (no motion estimation)")
+                : _cfg.LsfgFlowScale == 2
+                    ? Lang.T("内置光流补帧（精细）", "built-in optical-flow frame gen (fine)")
+                    : Lang.T("内置光流补帧", "built-in optical-flow frame gen");
         }
         else
         {
@@ -1712,10 +1751,10 @@ public sealed class MainForm : Form
     private VideoPanel.HintButton[] ConnectHintButtons(bool switchFirst = false)
     {
         var usb = new VideoPanel.HintButton(Lang.T("有线连接", "Connect via USB"), () => _ = ConnectWiredAsync());
-        var wifi = new VideoPanel.HintButton(Lang.T("无线连接", "Connect over Wi-Fi"), () => _ = WirelessMenuClickAsync());
+        var tv = new VideoPanel.HintButton(Lang.T("连接安卓 TV", "Connect Android TV"), () => _ = ConnectAndroidTvAsync());
         var sw = new VideoPanel.HintButton(Lang.T("连接 Switch", "Connect Switch"), () => _ = ConnectSwitchInteractiveAsync());
-        if (switchFirst) return new[] { sw with { Primary = true }, usb, wifi };
-        return new[] { usb with { Primary = true }, wifi, sw };
+        if (switchFirst) return new[] { sw with { Primary = true }, usb, tv };
+        return new[] { usb with { Primary = true }, tv, sw };
     }
 
     private void ClearScreenHint()
@@ -1790,8 +1829,8 @@ public sealed class MainForm : Form
             Lang.T("・设备：", "- Device: ") + (dev?.Model ?? Lang.T("未知设备", "Unknown device")) + "\n" +
             Lang.T("・方式：", "- Link: ") + way + "\n" +
             Lang.T("・画面：", "- Video: ") + res + "\n\n" +
-            Lang.T("断开后画面会停止，不影响掌机本身。\n想再看随时点「连接 → 有线连接」或「连接 → 无线连接」。",
-                   "The picture stops; the device is not affected.\nTo resume, choose Connect → Connect via USB or Connect over Wi-Fi."),
+            Lang.T("断开后画面会停止，不影响掌机本身。\n想再看随时点「连接 → 有线连接」；想投到电视点「连接 → 连接安卓 TV」。",
+                   "The picture stops; the device is not affected.\nTo resume, choose Connect → Connect via USB; to mirror to a TV choose Connect → Connect Android TV."),
             new NoticeButton(Lang.T("先不断", "Stay connected"), DialogResult.Cancel),
             new NoticeButton(Lang.T("断开连接", "Disconnect"), DialogResult.Yes, true));
         if (answer == DialogResult.Yes) Disconnect();
@@ -1870,425 +1909,9 @@ public sealed class MainForm : Form
         if (!_connected) StatusInfo(Lang.F("发现 {0} 台掌机，已选 {1}", "Found {0} device(s), selected {1}", list.Count, pick.Model));
     }
 
-    internal async Task ConnectOverNetworkAsync()
-    {
-        // IP 和端口分开填（以前一个框“IP[:端口]”，用户会把冒号写错位置）
-        string initIp = _cfg.WifiIp ?? Environment.GetEnvironmentVariable("MUMULINK_DEVICE_IP") ?? "";
-        int initPort = _cfg.WifiPort > 0 ? _cfg.WifiPort : 5555;
-        if (!WifiPrompt.Show(this, initIp, initPort, out string ip, out int port)) return;
-
-        _cfg.WifiIp = ip;
-        _cfg.WifiPort = port;
-        _cfg.Save();
-
-        // 当前若是数据线会话，必须先断：否则会和无线争同一台设备，拔线就掉
-        if (_connected) Disconnect();
-        string[] steps = { Lang.T("连接掌机", "Connecting to device"), Lang.T("打开画面", "Opening the video stream") };
-        BeginBusy(Lang.T("正在用无线连接…", "Connecting over Wi-Fi…"),
-            Lang.F("正在连接 {0}:{1}…", "Connecting to {0}:{1}…", ip, port), "", steps, 0);
-        bool ok = false;
-        await Task.Run(() => ok = _adb.Connect($"{ip}:{port}"));
-        if (!ok)
-        {
-            EndBusy();
-            ShowIdleHint();
-            Notice.Show(this,
-                Lang.F("连不上 {0}:{1}。\n\n常见原因：\n" +
-                "1) 掌机和电脑不在同一个 Wi-Fi（最常见，比如一个连了手机热点）；\n" +
-                "2) 掌机没开「无线调试」，或端口不对（无线调试的端口每次重连会变）；\n" +
-                "3) 路由器开了「客户端隔离」，不让设备互访；\n" +
-                "4) 掌机重启过，之前的无线监听已失效。\n\n" +
-                "最快的办法：插上数据线，点「连接 → 无线连接」。",
-                "Cannot connect to {0}:{1}.\n\nCommon causes:\n" +
-                "1) Device and PC are not on the same Wi-Fi (e.g. one is on a phone hotspot);\n" +
-                "2) Wireless debugging is off, or the port is wrong (it changes after each reconnect);\n" +
-                "3) The router has \"client isolation\" enabled;\n" +
-                "4) The device restarted, so the wireless listener is gone.\n\n" +
-                "Fastest fix: plug in the USB cable and choose Connect → Connect over Wi-Fi.", ip, port),
-                Lang.T("无线连接", "Wi-Fi connection"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        RefreshDevices();
-        var dev = _adb.ListDevices().FirstOrDefault(x => x.State == "device" && x.Serial.StartsWith(ip));
-        if (dev == null)
-        {
-            EndBusy();
-            ShowIdleHint();
-            StatusBad(Lang.T("无线已连上，但没找到设备，请再试一次", "Wi-Fi connected but device not found; please try again"));
-            return;
-        }
-        _selectedDevice = dev;
-        BusyStep(Lang.T("正在打开画面…", "Opening the video stream…"), 1);
-        await ConnectAsync();
-    }
-
-    // ---------------- 无线（mDNS 发现 + 经典 TCP 模式）----------------
+    // ---------------- 无线（给「连接安卓 TV」初始化掌机用的 TCP 模式）----------------
 
     private const int WirelessPort = 5555;
-
-    /// <summary>
-    /// 一个按钮包办所有情况，用户不需要知道“开通/搜索/手输”这些概念：
-    /// ① 以前开过无线 → 直接拿记下的地址试；② 不行就插线一键开通；③ 再不行才 mDNS 搜；
-    /// ④ 全不行只说一句“请插一下线再点”。
-    /// </summary>
-    private async Task WirelessOneShotAsync()
-    {
-        if (_connected && _switchMode)
-        {
-            StatusBad(Lang.T("当前连着 Switch（SysDVR）：无线连接是安卓掌机的功能；要连掌机请先点「连接 → 断开连接」",
-                             "Connected to a Switch (SysDVR): Connect over Wi-Fi is for Android devices; choose Connect → Disconnect first"));
-            return;
-        }
-        if (_connected && Notice.Show(this,
-                Lang.T("改成无线会先断开当前画面，几秒钟后自动重连。继续？", "Switching to Wi-Fi disconnects the current stream and reconnects in a few seconds. Continue?"),
-                Lang.T("使用无线", "Use Wi-Fi"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-
-        // 当前画面若走在数据线上必须先断开：否则后面的 ConnectAsync 会直接返回“已连接”，
-        // 界面提示“可以拔线了”，但会话其实还绑在 USB 上——一拔线就掉（用户实测踩到）。
-        if (_connected) Disconnect();
-
-        string[] stepsReconnect =
-        {
-            Lang.T("连接掌机", "Connecting to device"),
-            Lang.T("打开画面", "Opening the video stream"),
-        };
-        string[] stepsEnable =
-        {
-            Lang.T("把掌机切成无线模式", "Enabling wireless mode on the device"),
-            Lang.T("找到掌机地址", "Finding the device address"),
-            Lang.T("连接掌机", "Connecting to device"),
-            Lang.T("打开画面", "Opening the video stream"),
-        };
-        string[] stepsSearch =
-        {
-            Lang.T("搜索局域网掌机", "Searching the local network"),
-            Lang.T("连接掌机", "Connecting to device"),
-            Lang.T("打开画面", "Opening the video stream"),
-        };
-
-        // ① 试过这个地址，先直接重连（掌机没重启的话 tcpip 还在监听，根本不用插线）
-        if (!string.IsNullOrEmpty(_cfg.WifiIp))
-        {
-            int lastPort = _cfg.WifiPort > 0 ? _cfg.WifiPort : WirelessPort;
-            BeginBusy(Lang.T("正在用无线连接…", "Connecting over Wi-Fi…"),
-                Lang.F("正在连接上次的地址 {0}:{1}…", "Connecting to the last address {0}:{1}…", _cfg.WifiIp, lastPort),
-                Lang.T("不用插线；如果掌机重启过，这一步连不上会自动改走插线开通。",
-                       "No cable needed. If the device restarted, this falls back to enabling via cable automatically."),
-                stepsReconnect, 0);
-            if (await TryWirelessAsync(_cfg.WifiIp!, lastPort, connectStep: 0, openStep: 1)) return;
-            Logger.I("上次的无线地址连不上，继续试插线开通");
-        }
-
-        // ② 插着线：开通 TCP 模式后自动拿到地址并连上
-        BeginBusy(Lang.T("正在切换到无线…", "Switching to Wi-Fi…"),
-            Lang.T("正在检查数据线…", "Checking for a USB connection…"),
-            Lang.T("需要插着数据线开通一次，之后就能拔线", "The USB cable is needed once to enable wireless; unplug afterwards"),
-            stepsEnable, 0);
-
-        AdbDevice? usb = null;
-        await Task.Run(() => usb = _adb.ListDevices().FirstOrDefault(d => d.State == "device" && d.IsUsb));
-        if (usb != null)
-        {
-            BusyStep(Lang.T("正在把掌机切成无线模式…", "Switching the device to wireless mode…"), 0,
-                     note: Lang.T("掌机重启无线服务大约要 3~5 秒，请稍等", "Restarting the wireless service takes about 3-5 seconds"));
-            var r = await Task.Run(() => _adb.TcpMode(usb.Serial, WirelessPort));
-            if (r.Ok)
-            {
-                BusyStep(Lang.T("等待掌机无线服务启动…", "Waiting for the wireless service to start…"), 1);
-                await Task.Delay(2500);      // adbd 重启要时间
-                BusyStep(Lang.T("正在读取掌机的 Wi-Fi 地址…", "Reading the device's Wi-Fi address…"), 1);
-                string? ip = await Task.Run(() => _adb.WifiIp(usb.Serial));
-                if (!string.IsNullOrEmpty(ip) &&
-                    await TryWirelessAsync(ip!, WirelessPort, connectStep: 2, openStep: 3)) return;
-            }
-            else
-            {
-                Logger.W("tcpip 失败：" + (r.StdOut + r.StdErr).Trim());
-            }
-        }
-
-        // ③ 没能开通，至少看一眼局域网上有没有在广播的设备（开了“无线调试”的机器会出现在这里）
-        BusyStep(Lang.T("正在搜索局域网里的掌机…", "Searching for devices on the local network…"), 0,
-                 title: Lang.T("正在搜索无线掌机…", "Looking for wireless devices…"), steps: stepsSearch);
-        var svc = await Task.Run(() => _adb.MdnsServices());
-        if (svc.Count > 0)
-        {
-            var pick = svc.Count == 1 ? svc[0] : ServicePrompt.Show(this, svc);
-            if (pick != null && await TryWirelessAsync(pick.Host, pick.Port, connectStep: 1, openStep: 2)) return;
-        }
-
-        if (_connected) Disconnect();
-        ShowIdleHint();
-        Notice.Show(this,
-            Lang.T("无线没连上。最简单的办法：\n\n" +
-            "① 把掌机用数据线插到电脑上；\n" +
-            "② 再点一次「连接 → 无线连接」。\n\n" +
-            "（插线只用来开通一次，之后只要掌机不重启，拔了线也能无线连。\n" +
-            "另外请确认掌机和电脑连的是同一个 Wi-Fi。）",
-            "Wi-Fi connection failed. Easiest fix:\n\n" +
-            "1) Plug the device into the PC with a USB cable;\n" +
-            "2) Choose Connect → Connect over Wi-Fi again.\n\n" +
-            "(The cable is only needed once to enable Wi-Fi. After that you can unplug it until the device restarts.\n" +
-            "Also make sure the device and PC are on the same Wi-Fi.)"),
-            Lang.T("使用无线", "Use Wi-Fi"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
-
-    /// <summary>尝试连一个无线地址；成功就选为当前设备并开始投屏。失败不弹窗，让调用者接着试下一条路。</summary>
-    private async Task<bool> TryWirelessAsync(string host, int port, int connectStep = -1, int openStep = -1)
-    {
-        BusyStep(Lang.F("正在连接 {0}:{1}…", "Connecting to {0}:{1}…", host, port),
-                 connectStep >= 0 ? connectStep : null);
-        bool ok = false;
-        await Task.Run(() => ok = _adb.Connect($"{host}:{port}"));
-        if (!ok) { Logger.W("无线连接失败：" + host + ":" + port); return false; }
-
-        _cfg.WifiIp = host;
-        _cfg.WifiPort = port;
-        _cfg.Save();
-
-        RefreshDevices();
-        // 必须真的在设备列表里看到这个无线地址；不能拿 RefreshDevices 自动选的 USB 设备顶包
-        // （否则会话还绑在数据线上，界面却说“可以拔线了”）
-        var dev = _adb.ListDevices().FirstOrDefault(x => x.State == "device" && x.Serial.StartsWith(host));
-        if (dev == null)
-        {
-            Logger.W("无线已连上但列表里没找到 " + host + ":" + port);
-            return false;
-        }
-        _selectedDevice = dev;
-
-        // 当前会话如果还绑在别的设备/数据线上，先断开，保证接下来真的走无线
-        if (_connected && _session.Client.Serial != _selectedDevice.Serial) Disconnect();
-
-        BusyStep(Lang.T("正在打开画面…", "Opening the video stream…"), openStep >= 0 ? openStep : null);
-        await ConnectAsync();
-        if (_connected)
-        {
-            StatusOk(Lang.F("已用无线连接 {0}，现在可以拔线了", "Connected to {0} over Wi-Fi; you can unplug the cable now", _selectedDevice.Model));
-            Notice.Show(this,
-                Lang.F("无线已经连上了（{0}:{1}）。\n\n现在可以把数据线拔掉，画面照常。\n" +
-                "提醒两点：\n・掌机重启后无线会关掉，到时候插一下线再点一次「连接 → 无线连接」；\n" +
-                "・无线受路由器影响，如果卡就换回插线。",
-                "Connected over Wi-Fi ({0}:{1}).\n\nYou can unplug the USB cable; streaming continues.\n" +
-                "Two notes:\n- After a device restart Wi-Fi turns off; plug in once and choose Connect → Connect over Wi-Fi again.\n" +
-                "- Wi-Fi depends on your router; if it stutters, switch back to USB.", host, port),
-                Lang.T("可以拔线了", "Cable can be unplugged"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return true;
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// mDNS 只能“发现”，不能把掌机变成无线。实测本机：`adb tcpip` 开的方式不会广播 mDNS，
-    /// 只有掌机开了 Android 11+ “无线调试”才会出现——所以这条路只当补充，不做主路径。
-    /// </summary>
-    internal async Task ConnectByMdnsAsync()
-    {
-        string[] steps =
-        {
-            Lang.T("搜索局域网掌机", "Searching the local network"),
-            Lang.T("连接掌机", "Connecting to device"),
-            Lang.T("打开画面", "Opening the video stream"),
-        };
-        BeginBusy(Lang.T("正在搜索无线掌机…", "Looking for wireless devices…"),
-            Lang.T("正在搜索局域网里的掌机…", "Searching for devices on the local network…"),
-            Lang.T("大约 2~3 秒", "Takes about 2-3 seconds"), steps, 0);
-        var svc = await Task.Run(() => _adb.MdnsServices());
-
-        if (svc.Count == 0)
-        {
-            AdbDevice? usb = null;
-            await Task.Run(() => usb = _adb.ListDevices().FirstOrDefault(d => d.State == "device" && d.IsUsb));
-            EndBusy();
-            if (!_connected) ShowIdleHint();
-
-            if (usb != null && Notice.Show(this,
-                    Lang.F("没搜到任何无线掌机——说明掌机现在还没开始广播，不是电脑的问题。\n\n" +
-                    "检测到掌机正用数据线连着（{0}）。要不要现在开通无线？\n" +
-                    "开通后就可以拔线（掌机重启后要再开一次）。",
-                    "Nothing found. The device is not broadcasting right now; this is not a PC problem.\n\n" +
-                    "A device is connected over USB ({0}). Enable wireless mode now?\n" +
-                    "You can unplug the cable afterwards (re-enable it after a device restart).", usb.Model),
-                    Lang.T("搜索无线掌机", "Discover wireless devices"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-            {
-                await EnableWirelessAsync();
-            }
-            else
-            {
-                Notice.Show(this,
-                    Lang.T("要用无线，掌机得先处于无线模式，两个办法：\n" +
-                    "① 插着数据线，点「连接 → 无线连接」（最简单，它会自己开通）；\n" +
-                    "② 或在掌机「开发者选项 → 无线调试」里打开（可能要输配对码）。\n\n" +
-                    "如果只是想看画面，继续插线最稳，延迟也最低。",
-                    "To use Wi-Fi the device must be in wireless mode. Two ways:\n" +
-                    "1) With the USB cable plugged in, choose Connect → Connect over Wi-Fi (easiest);\n" +
-                    "2) Or enable Developer options → Wireless debugging on the device (may need a pairing code).\n\n" +
-                    "If you just want the picture, stay on USB: most stable and lowest latency."),
-                    Lang.T("搜索无线掌机", "Discover wireless devices"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            return;
-        }
-
-        var pick = svc.Count == 1 ? svc[0] : ServicePrompt.Show(this, svc);
-        if (pick == null) { EndBusy(); Status(Lang.T("已取消", "Cancelled")); if (!_connected) ShowIdleHint(); return; }
-        await ConnectWirelessAsync(pick.Host, pick.Port, steps, connectStep: 1, openStep: 2);
-    }
-
-    private async Task ConnectWirelessAsync(string host, int port, string[]? steps = null, int connectStep = -1, int openStep = -1)
-    {
-        if (!_video.Busy)
-        {
-            string[] s = steps ?? new[]
-            {
-                Lang.T("连接掌机", "Connecting to device"),
-                Lang.T("打开画面", "Opening the video stream"),
-            };
-            BeginBusy(Lang.T("正在用无线连接…", "Connecting over Wi-Fi…"),
-                Lang.F("正在连接 {0}:{1}…", "Connecting to {0}:{1}…", host, port), "", s, 0);
-        }
-        BusyStep(Lang.F("正在连接 {0}:{1}…", "Connecting to {0}:{1}…", host, port),
-                 connectStep >= 0 ? connectStep : null);
-        bool ok = false;
-        await Task.Run(() => ok = _adb.Connect($"{host}:{port}"));
-        if (!ok)
-        {
-            EndBusy();
-            if (!_connected) ShowIdleHint();
-            Notice.Show(this,
-                Lang.F("连不上 {0}:{1}。\n\n常见原因：\n" +
-                "1) 掌机和电脑不在同一个 Wi-Fi（最常见，比如一个连了手机热点）；\n" +
-                "2) 用的是「无线调试」，但还没配对（需要 6 位配对码）；\n" +
-                "3) 路由器开了「客户端隔离」，不让设备互访；\n" +
-                "4) 掌机重启过，之前的无线监听已失效。\n\n" +
-                "最快的办法：插上数据线，点「连接 → 无线连接」。",
-                "Cannot connect to {0}:{1}.\n\nCommon causes:\n" +
-                "1) Device and PC are not on the same Wi-Fi (e.g. one is on a phone hotspot);\n" +
-                "2) Using \"Wireless debugging\" without pairing (needs a 6-digit code);\n" +
-                "3) The router has \"client isolation\" enabled;\n" +
-                "4) The device restarted, so the wireless listener is gone.\n\n" +
-                "Fastest fix: plug in the USB cable and choose Connect → Connect over Wi-Fi.", host, port),
-                Lang.T("无线连接", "Wi-Fi connection"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        _cfg.WifiIp = host;
-        _cfg.WifiPort = port;
-        _cfg.Save();
-
-        RefreshDevices();
-        var tcp = _adb.ListDevices().FirstOrDefault(x => x.State == "device" && x.Serial.StartsWith(host));
-        if (tcp == null)
-        {
-            EndBusy();
-            if (!_connected) ShowIdleHint();
-            StatusBad(Lang.T("无线已连上，但没找到设备，请再点一次「连接 → 无线连接」", "Wi-Fi connected but device not found; try Connect → Connect over Wi-Fi again"));
-            return;
-        }
-        _selectedDevice = tcp;
-        // 会话若还绑在数据线/别的设备上，先断，否则后面 ConnectAsync 会直接返回，一拔线就掉
-        if (_connected && _session.Client.Serial != _selectedDevice.Serial) Disconnect();
-        BusyStep(Lang.T("正在打开画面…", "Opening the video stream…"), openStep >= 0 ? openStep : null);
-        await ConnectAsync();
-        if (_connected)
-            StatusOk(Lang.F("已用无线连接 {0}，现在可以拔线了", "Connected to {0} over Wi-Fi; you can unplug the cable now", _selectedDevice.Model));
-        else
-        {
-            EndBusy();
-            if (!_connected) ShowIdleHint();
-        }
-    }
-
-    /// <summary>
-    /// 经典 TCP 模式：插线时让 adbd 改监听 5555，再读它的 WiFi 地址连上。
-    /// 完全可逆（<see cref="RestoreUsbAsync"/>），不会改掌机任何用户数据。
-    /// </summary>
-    private async Task EnableWirelessAsync()
-    {
-        AdbDevice? usb = null;
-        await Task.Run(() => usb = _adb.ListDevices().FirstOrDefault(d => d.State == "device" && d.IsUsb) ?? _selectedDevice);
-        if (usb == null || !usb.IsUsb)
-        {
-            Notice.Show(this,
-                Lang.T("这个操作需要先用数据线连着掌机。\n\n插上线、在掌机上点过「允许 USB 调试」之后，再点这里。\n（开通一次能用很久，但掌机重启后要再插线开一次）",
-                    "This needs the device connected over USB.\n\nPlug in the cable and tap \"Allow USB debugging\" on the device first.\n(One setup lasts until the device restarts.)"),
-                Lang.T("开通无线", "Enable Wi-Fi"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        if (_connected && Notice.Show(this,
-                Lang.T("开通无线会先断开当前画面（几秒钟），然后用无线自动重连。继续？", "Enabling Wi-Fi disconnects the current stream for a few seconds, then reconnects over Wi-Fi. Continue?"),
-                Lang.T("开通无线", "Enable Wi-Fi"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-
-        if (_connected) Disconnect();
-        string[] steps =
-        {
-            Lang.T("把掌机切成无线模式", "Enabling wireless mode on the device"),
-            Lang.T("找到掌机地址", "Finding the device address"),
-            Lang.T("连接掌机", "Connecting to device"),
-            Lang.T("打开画面", "Opening the video stream"),
-        };
-        BeginBusy(Lang.T("正在切换到无线…", "Switching to Wi-Fi…"),
-            Lang.T("正在把掌机切成无线模式…", "Switching the device to wireless mode…"),
-            Lang.T("掌机重启无线服务大约要 3~5 秒，请稍等", "Restarting the wireless service takes about 3-5 seconds"), steps, 0);
-
-        var r = await Task.Run(() => _adb.TcpMode(usb.Serial, WirelessPort));
-        if (!r.Ok)
-        {
-            EndBusy();
-            ShowIdleHint();
-            Notice.Show(this,
-                Lang.T("掌机不接受切无线模式。\n\n", "The device refused to switch to wireless mode.\n\n") + (r.StdOut + r.StdErr).Trim() +
-                Lang.T("\n\n有些新系统禁了这个用法，请改走掌机「开发者选项 → 无线调试」（需要输配对码）。\n掌机本身没有任何改动，继续插线用就行。",
-                       "\n\nSome newer systems disable this; use Developer options → Wireless debugging on the device instead (needs a pairing code).\nNothing was changed on the device; keep using USB."),
-                Lang.T("开通无线", "Enable Wi-Fi"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        BusyStep(Lang.T("等待掌机无线服务启动…", "Waiting for the wireless service to start…"), 1);
-        await Task.Delay(2500);   // adbd 重启要时间，太快连不上
-
-        BusyStep(Lang.T("正在读取掌机的 Wi-Fi 地址…", "Reading the device's Wi-Fi address…"), 1);
-        string? ip = await Task.Run(() => _adb.WifiIp(usb.Serial));
-        if (string.IsNullOrEmpty(ip)) ip = _cfg.WifiIp;
-        if (string.IsNullOrEmpty(ip))
-        {
-            EndBusy();
-            ShowIdleHint();
-            Notice.Show(this,
-                Lang.T("已经开通，但读不到掌机的 Wi-Fi 地址——通常是掌机还没连上路由器。\n" +
-                "请在掌机「设置 → WLAN」连上和电脑同一个 Wi-Fi，然后用「连接 → 无线连接」再试一次。",
-                "Wi-Fi mode is enabled, but the device's Wi-Fi address cannot be read (usually the device is not on Wi-Fi yet).\n" +
-                "Connect the device to the same Wi-Fi in Settings → WLAN, then choose Connect → Connect over Wi-Fi again."),
-                Lang.T("开通无线", "Enable Wi-Fi"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        await ConnectWirelessAsync(ip, WirelessPort, steps, connectStep: 2, openStep: 3);
-    }
-
-    internal async Task RestoreUsbAsync()
-    {
-        AdbDevice? dev = null;
-        await Task.Run(() => dev = _selectedDevice ?? _adb.ListDevices().FirstOrDefault(d => d.State == "device"));
-        if (dev == null)
-        {
-            Notice.Show(this, Lang.T("现在一台掌机都没连上，不用切。", "No device is connected right now."),
-                Lang.T("切回仅用数据线", "Switch back to USB only"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        if (_connected && Notice.Show(this, Lang.T("会先断开当前画面。继续？", "The current stream will be disconnected first. Continue?"),
-                Lang.T("切回仅用数据线", "Switch back to USB only"),
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-
-        if (_connected) Disconnect();
-        StatusInfo(Lang.T("正在切回仅用数据线…", "Switching back to USB only…"));
-        await Task.Run(() => _adb.BackToUsb(dev.Serial));
-        await Task.Delay(1500);
-        RefreshDevices();
-        Notice.Show(this,
-            Lang.T("已切回仅用数据线（掌机上的无线监听已关闭）。\n以后插线就能用，延迟也是最低的。",
-                   "Switched back to USB only (the wireless listener on the device is off).\nPlug in the cable to connect; latency is the lowest."),
-            Lang.T("切回仅用数据线", "Switch back to USB only"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
 
     private async Task ConnectAsync()
     {
@@ -2305,7 +1928,6 @@ public sealed class MainForm : Form
         }
 
         _miConnect.Enabled = false;
-        _miWireless.Enabled = false;
         _miSwitch.Enabled = false;
         bool ownBusy = !_video.Busy;
         if (ownBusy)
@@ -2386,7 +2008,6 @@ public sealed class MainForm : Form
         finally
         {
             _miConnect.Enabled = true;
-            _miWireless.Enabled = true;
             _miSwitch.Enabled = true;
         }
     }
@@ -2582,8 +2203,8 @@ public sealed class MainForm : Form
             // 把当前参数设置也叠到 HUD 上：补帧方案/目标 与 编码/码率/清晰度/显示方式
             string fgInfo = !_cfg.LsfgEnabled
                 ? Lang.T("补帧 关", "Frame gen off")
-                : Lang.T($"补帧 {(LsfgMode == "builtin" ? "内置" : "小黄鸭")}{(LsfgMode == "builtin" && _cfg.LsfgFlowScale == 2 ? Lang.T("·精细", "·fine") : "")} · {LsfgModeText()} · 最高 {_cfg.LsfgGeneratedFrames + 1}x",
-                         $"Frame gen {(LsfgMode == "builtin" ? "built-in" : "Lossless")}{(LsfgMode == "builtin" && _cfg.LsfgFlowScale == 2 ? "·fine" : "")} · {LsfgModeText()} · max {_cfg.LsfgGeneratedFrames + 1}x")
+                : Lang.T($"补帧 {EngineShortName()}{(LsfgMode == "builtin" && _cfg.LsfgFlowScale == 2 ? Lang.T("·精细", "·fine") : "")} · {LsfgModeText()} · 最高 {_cfg.LsfgGeneratedFrames + 1}x",
+                         $"Frame gen {EngineShortName()}{(LsfgMode == "builtin" && _cfg.LsfgFlowScale == 2 ? "·fine" : "")} · {LsfgModeText()} · max {_cfg.LsfgGeneratedFrames + 1}x")
                   + (_session.LsfgActive ? "" : Lang.T("（未生效）", " (inactive)"));
             // 分段计时：hold 是真帧被压住的时间（补帧新增延迟），gen 只是命令提交耗时
             if (_session.LsfgActive && _cfg.LsfgEnabled)
@@ -3059,6 +2680,7 @@ public sealed class MainForm : Form
     {
         if (!_resetting) { try { SaveSettings(); } catch { } }
         try { StopScreenWatch(); StopScreenPowerWatch(); } catch { }
+        try { _cast.Dispose(); } catch { }
         try { _uiTimer.Stop(); _session.Dispose(); } catch { }
         try { _videoCtx?.Dispose(); _videoCtx = null; } catch { }
         try { _hud?.Close(); } catch { }

@@ -10,7 +10,9 @@
 
 </div>
 
-> **直接下载即用（傻瓜包）**：[Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 里的 `MuMuLink-v0.6.8-win-x64.zip`，解压后双击 `MuMuLink.exe` 即可，不用装 .NET、不用装 adb。
+> **直接下载即用（傻瓜包）**：[Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 里的 `MuMuLink-v0.7.1-win-x64.zip`，解压后双击 `MuMuLink.exe` 即可，不用装 .NET、不用装 adb。
+>
+> **安卓接收端（单独项目）**：把掌机画面投到安卓电视 / 便携屏的接收端 App，已拆到独立仓库 [MuMuLink-Receiver](https://github.com/sd5212146/MuMuLink-Receiver)，Release 页可直接下 `MuMuLink-Receiver.apk`（超分 FSR + 插帧 + HUD + 双语，电视端不用装电脑）。
 >
 > **帧生成插件（单独 ZIP）**：同页附件 `MuMuLink-LSFG-Lossless-3.2.2.zip` 是程序当前用到的补帧着色器 DLL（`Lossless.dll`）；想用「帧生成 → 小黄鸭」方案时把它解压到 `MuMuLink.exe` 旁边（或 `runtime\` 里）即可，程序会自动识别。不需要补帧可不下载。
 >
@@ -68,7 +70,7 @@
 
 ## 下载即用（傻瓜包）
 
-1. 打开 [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 下载 `MuMuLink-v0.6.8-win-x64.zip`（约 69 MB），整个解压到任意文件夹（例如 `D:\MuMuLink\`）
+1. 打开 [Releases](https://github.com/sd5212146/MuMu_Link/releases/latest) 下载 `MuMuLink-v0.7.1-win-x64.zip`（约 69 MB），整个解压到任意文件夹（例如 `D:\MuMuLink\`）
 2. 掌机：打开「开发者选项 → USB 调试」，用数据线连电脑，在掌机弹窗里点「允许」
 3. 双击 `MuMuLink.exe` → 顶部菜单「连接 → 有线连接」
 

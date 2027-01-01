@@ -22,6 +22,7 @@ internal enum GuideArtKind
     WirelessDebug,
     PcConnectGeneric,
     AndroidConnected,
+    TvPick,
 }
 
 /// <summary>
@@ -95,6 +96,7 @@ internal sealed class GuideArt : Control
             case GuideArtKind.WirelessDebug: DrawWirelessDebug(g, Width, Height); break;
             case GuideArtKind.PcConnectGeneric: DrawPcConnectGeneric(g, Width, Height); break;
             case GuideArtKind.AndroidConnected: DrawAndroidConnected(g, Width, Height); break;
+            case GuideArtKind.TvPick: DrawTvPick(g, Width, Height); break;
         }
         g.Restore(state);
     }
@@ -370,8 +372,8 @@ internal sealed class GuideArt : Control
         string[] sub =
         {
             Lang.T("有线连接", "Connect via USB"),
-            Lang.T("无线连接", "Connect over Wi-Fi"),
             Lang.T("连接 Switch", "Connect Switch"),
+            Lang.T("连接安卓 TV", "Connect Android TV"),
             Lang.T("断开连接", "Disconnect"),
             Lang.T("快捷检查", "Quick check"),
         };
@@ -381,12 +383,12 @@ internal sealed class GuideArt : Control
         for (int i = 0; i < sub.Length; i++)
         {
             var ir = new Rectangle(dd.X + 4, dd.Y + 4 + i * itemH, dd.Width - 8, itemH - 2);
-            bool hot = i == 2;
+            bool hot = i == 1;
             if (hot) FillRound(g, ir, 4, Theme.AccentStrong);
             Txt(g, sub[i], hot ? F8B : F8, new Rectangle(ir.X + 10, ir.Y, ir.Width - 14, ir.Height),
                 hot ? Color.White : Theme.Text, FlagsLeft);
         }
-        DrawCursor(g, dd.X + 152, dd.Y + 8 + 2 * itemH, 1.15f);
+        DrawCursor(g, dd.X + 152, dd.Y + 8 + 1 * itemH, 1.15f);
     }
 
     /// <summary>⑦ 自动搜到 Switch，点它再点「连接」。</summary>
@@ -595,7 +597,7 @@ internal sealed class GuideArt : Control
         FillRound(g, tg, 10, Theme.Value);
         using (var knob = new SolidBrush(Color.White)) g.FillEllipse(knob, tg.Right - 20, tg.Y + 2, 16, 16);
         y += rh + gap;
-        Txt(g, Lang.T("（无线连接也要先把 USB 调试打开）", "(wireless also needs USB debugging on first)"), F7,
+        Txt(g, Lang.T("（开通无线调试也要先把 USB 调试打开）", "(wireless debugging also needs USB debugging on first)"), F7,
             new Rectangle(rx, y, rw, 20), Theme.TextDim, FlagsLeft);
     }
 
@@ -722,6 +724,63 @@ internal sealed class GuideArt : Control
 
         Txt(g, "FPS 60 · " + Lang.T("已连接掌机", "Connected to device"), F7,
             new Rectangle(win.X + 10, win.Bottom - 20, win.Width - 20, 18), Theme.TextDim, FlagsLeft);
+    }
+
+    /// <summary>安卓 TV④：电视上打开 MuMuLink 接收端，列表里点一下掌机，再点「连接」。</summary>
+    private static void DrawTvPick(Graphics g, int w, int h)
+    {
+        // 电视：16:9 宽屏机身 + 底座
+        int tvW = Math.Min(w - 76, 348);
+        int tvH = (int)Math.Round(tvW * 9 / 16.0) + 20;   // 屏幕 16:9 + 下边框
+        var tv = new Rectangle((w - tvW) / 2, 14, tvW, tvH);
+        int standH = Math.Max(14, h - tv.Bottom - 12);
+        FillRound(g, new Rectangle(w / 2 - 9, tv.Bottom - 1, 18, standH - 4), 2, Theme.ButtonBorder);
+        FillRound(g, new Rectangle(w / 2 - 44, tv.Bottom + standH - 6, 88, 6), 3, Theme.ButtonBorder);
+        FillRound(g, tv, 8, Color.FromArgb(44, 50, 60), Theme.ButtonBorder, 1.2f);
+        using (var led = new SolidBrush(Color.FromArgb(111, 211, 154)))
+            g.FillEllipse(led, tv.X + tv.Width / 2 - 2, tv.Bottom - 11, 4, 4);
+
+        var scr = new Rectangle(tv.X + 7, tv.Y + 7, tv.Width - 14, tv.Height - 7 - 16);
+        FillRound(g, scr, 4, Color.FromArgb(20, 24, 31), Color.FromArgb(52, 60, 74));
+
+        // 接收端标题 + 右上角 Wi-Fi 信号
+        Txt(g, Lang.T("MuMuLink 接收端", "MuMuLink Receiver"), F8B,
+            new Rectangle(scr.X + 12, scr.Y + 8, scr.Width - 44, 20), Theme.Accent, FlagsLeft);
+        int wx = scr.Right - 24, wy = scr.Y + 20;
+        for (int i = 1; i <= 3; i++)
+        {
+            using var pen = new Pen(Theme.Value, 1.5f);
+            g.DrawArc(pen, wx - i * 4.5f, wy - i * 4.5f, i * 9f, i * 9f, 225, 90);
+        }
+
+        // 设备列表：一行选中（掌机），一行未选中
+        int listY = scr.Y + 32, rowH = 25;
+        var list = new Rectangle(scr.X + 12, listY, scr.Width - 24, rowH * 2 + 6);
+        FillRound(g, list, 5, Theme.FieldBack, Theme.Line);
+        (string label, bool sel)[] rows =
+        {
+            ("AYANEO Pocket · 192.168.0.105:5555", true),
+            ("XiaoXin Pad · 192.168.0.112:5555", false),
+        };
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var row = new Rectangle(list.X + 3, list.Y + 3 + i * rowH, list.Width - 6, rowH - 2);
+            if (rows[i].sel) FillRound(g, row, 4, Color.FromArgb(40, Theme.Accent), Color.FromArgb(160, Theme.Accent));
+            using (var db = new SolidBrush(rows[i].sel ? Theme.Value : Color.FromArgb(110, 118, 130)))
+                g.FillEllipse(db, row.X + 9, row.Y + row.Height / 2 - 3, 6, 6);
+            Txt(g, rows[i].label, rows[i].sel ? F7B : F7, new Rectangle(row.X + 21, row.Y, row.Width - 25, row.Height),
+                rows[i].sel ? Color.White : Theme.TextDim, FlagsLeft);
+        }
+
+        Txt(g, Lang.T("列表每 4 秒自动刷新", "List refreshes every 4 seconds"), F7,
+            new Rectangle(scr.X + 12, list.Bottom + 6, scr.Width - 24, 18), Theme.TextDim, FlagsLeft);
+
+        // 右下角「连接」按钮 + 鼠标光标
+        int bw = 76, bh = 26;
+        var btn = new Rectangle(scr.Right - 12 - bw, scr.Bottom - 10 - bh, bw, bh);
+        FillRound(g, btn, 6, Theme.AccentStrong, Theme.Accent);
+        TxtMid(g, Lang.T("连接", "Connect"), F8B, btn, Color.White);
+        DrawCursor(g, btn.Right - 30, btn.Bottom - 13, 1.15f);
     }
 
     // ---------------- 小部件 ----------------

@@ -35,6 +35,12 @@ public sealed class AudioPipeline : IDisposable
     private bool _primed;            // 是否已攒够缓冲垫
 
     public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// 投送转播（投到安卓电视/便携屏）旁路：解码出来的 PCM 以 16bit 小端交错格式交给订阅方（48kHz/立体声）。
+    /// 在收包线程上触发，订阅方必须只做轻量入队；不订阅时零开销。
+    /// </summary>
+    public event Action<byte[], int>? CastTap;
+    private byte[] _castTapBuf = Array.Empty<byte>();
     /// <summary>期望的播放缓冲（毫秒）。越小越跟手，但太小有爆音风险。</summary>
     public int LatencyMs { get; set; } = 25;
     /// <summary>声音整体延迟（毫秒）。画面比声音慢时给它加一点延迟对齐。</summary>
@@ -230,6 +236,21 @@ public sealed class AudioPipeline : IDisposable
 
     private void Write(float[] samples, int count)
     {
+        // 转播旁路：把浮点样本转成 s16le 交给接收端（不乘 Volume，接收端自己控制音量）
+        var tap = CastTap;
+        if (tap != null && count > 0)
+        {
+            int bytes = count * 2;
+            if (_castTapBuf.Length < bytes) _castTapBuf = new byte[bytes];
+            for (int i = 0; i < count; i++)
+            {
+                int s = (int)(Math.Clamp(samples[i], -1f, 1f) * 32767f);
+                _castTapBuf[i * 2] = (byte)s;
+                _castTapBuf[i * 2 + 1] = (byte)(s >> 8);
+            }
+            try { tap(_castTapBuf, bytes); } catch { }
+        }
+
         lock (_gate)
         {
             // 需要人为加延迟时，先塞一段静音，把整条声音往后推
